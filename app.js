@@ -743,11 +743,15 @@ async function loadData(forceReload = false) {
     const cfg = {};
     (configRows||[]).forEach(r => cfg[r.key] = r.value);
 
-    // Групуємо дані графіків по індексу
-    const charts = [0,1,2,3,4].map(i =>
-      (chartDataRows||[]).filter(r => r.chart_idx === i)
-        .map(r => ({ label: fmtLabel(r.label), value: r.value, plan: r.plan }))
-    );
+    // Групуємо дані графіків по індексу (KPI + 5 загальних)
+    const totalCharts = getKpiCount(team) + 5;
+    const charts = [];
+    for (let i = 0; i < totalCharts; i++) {
+      charts.push(
+        (chartDataRows||[]).filter(r => r.chart_idx === i)
+          .map(r => ({ label: fmtLabel(r.label), value: r.value, plan: r.plan }))
+      );
+    }
 
     // Рахуємо угоди
     const agRows = agreementsRows || [];
@@ -1505,6 +1509,73 @@ async function saveChartConfigsToStorage() {
   }
 }
 
+// ── Міграція chart_data: зсув старих індексів 0-4 → kpiCount..kpiCount+4 ──
+async function migrateChartIndices() {
+  const MIGRATED_KEY = 'chart_idx_migrated_v2';
+  if (localStorage.getItem(MIGRATED_KEY)) return;
+
+  console.log('[Migration] Перевірка та міграція chart_data індексів...');
+  let migrated = 0;
+
+  for (const team of TEAMS_LIST) {
+    const kpiCount = getKpiCount(team);
+    if (kpiCount === 0) continue; // нема KPI — нічого зсувати
+
+    const enc = encodeURIComponent(team);
+    try {
+      // Завантажуємо всі дані графіків команди
+      const allRows = await supaGet('chart_data', `team=eq.${enc}&select=id,chart_idx,label,value,plan`);
+      if (!allRows || allRows.length === 0) continue;
+
+      // Перевіряємо чи є дані з індексами >= kpiCount (вже мігровано?)
+      const hasNewIndices = allRows.some(r => r.chart_idx >= kpiCount);
+      if (hasNewIndices) continue; // вже мігровано для цієї команди
+
+      // Всі дані мають старі індекси 0-4 → зсуваємо на kpiCount
+      // Видаляємо старі, вставляємо нові з правильними індексами
+      const newRows = allRows.map(r => ({
+        team, chart_idx: r.chart_idx + kpiCount,
+        label: r.label, value: r.value, plan: r.plan
+      }));
+
+      await supaDelete('chart_data', `team=eq.${enc}`);
+      if (newRows.length) await supaPost('chart_data', newRows);
+
+      // Мігруємо charts_config — зсуваємо конфіги аналогічно
+      const cfgRows = await supaGet('charts_config', `team=eq.${enc}&select=config`);
+      if (cfgRows?.[0]?.config && Array.isArray(cfgRows[0].config)) {
+        const oldCfg = cfgRows[0].config;
+        // Старий конфіг мав 5 елементів (індекси 0-4 = загальні графіки)
+        // Новий: kpiCount KPI + 5 загальних
+        if (oldCfg.length <= 5) {
+          const defaults = getDefaultCharts(team);
+          const newCfg = [...defaults.slice(0, kpiCount), ...oldCfg];
+          // Доповнюємо до потрібної довжини
+          while (newCfg.length < kpiCount + 5) {
+            newCfg.push(defaults[newCfg.length] || GENERIC_DEFAULTS[newCfg.length - kpiCount]);
+          }
+          await supaUpsert('charts_config', { team, config: newCfg, updated_at: new Date().toISOString() }, 'team');
+        }
+      }
+
+      migrated++;
+      console.log(`[Migration] ${team}: зсунуто ${allRows.length} записів на +${kpiCount}`);
+    } catch(e) {
+      console.warn(`[Migration] Помилка для ${team}:`, e.message);
+    }
+  }
+
+  localStorage.setItem(MIGRATED_KEY, Date.now().toString());
+  if (migrated > 0) {
+    console.log(`[Migration] Завершено. Мігровано ${migrated} команд. Перезавантаження...`);
+    // Очищуємо кеш і перезавантажуємо
+    for (const t of TEAMS_LIST) sessionStorage.removeItem('dash_' + t);
+    location.reload();
+  } else {
+    console.log('[Migration] Нічого мігрувати не потрібно.');
+  }
+}
+
 // Рендер одного графіка з даних charts[idx]
 // Конвертує будь-який формат дати → дд.мм.рррр, або залишає рядок як є
 function fmtLabel(raw) {
@@ -1608,6 +1679,16 @@ function renderUserChart(idx, fullData) {
   }
 
   const barColors = values.map(v => v != null ? getColor(v) : '#e2e6f0');
+
+  // Empty chart placeholder
+  const wrapEl = document.getElementById('userChart' + idx)?.parentElement;
+  if (wrapEl) {
+    const oldEmpty = wrapEl.querySelector('.chart-empty');
+    if (oldEmpty) oldEmpty.remove();
+    if (chartData.length === 0) {
+      wrapEl.insertAdjacentHTML('beforeend', '<div class="chart-empty"><div class="chart-empty-icon">📊</div><div class="chart-empty-text">Немає даних</div></div>');
+    }
+  }
 
   const datasets = [];
   if (cfg.type === 'line') {
@@ -4614,7 +4695,7 @@ function updateSearchActive() {
   if (activeEl) activeEl.scrollIntoView({ block: 'nearest' });
 }
 
-loadSavedTeam().then(() => loadData()).then(() => {
+loadSavedTeam().then(() => migrateChartIndices()).then(() => loadData()).then(() => {
   prefetchAllTeams();
   loadProposals();
   // 🔔 Завантажуємо сповіщення і запускаємо polling
@@ -4649,7 +4730,7 @@ async function prefetchAllTeams() {
       const enc2 = encodeURIComponent(team);
       const [cfg2, charts2, probs2, corr2, esc2, com2, agCfg2, ag2] = await Promise.all([supaGet('team_config',`team=eq.${enc2}&select=key,value`),supaGet('chart_data',`team=eq.${enc2}&select=chart_idx,label,value,plan&order=created_at.asc`),supaGet('problems',`team=eq.${enc2}&select=*`),supaGet('corrective',`team=eq.${enc2}&select=*`),supaGet('escalations',`team=eq.${enc2}&select=*`),supaGet('comments',`team=eq.${enc2}&select=*`),supaGet('charts_config',`team=eq.${enc2}&select=config`),supaGet('agreements',`or=(team_a.eq.${enc2},team_b.eq.${enc2})&select=*`)]);
       const cfgMap2 = {}; (cfg2||[]).forEach(r=>cfgMap2[r.key]=r.value);
-      const prefData = {team,meta:{teamName:cfgMap2.teamName||team,companyMission:cfgMap2.companyMission||'',companyValues:cfgMap2.companyValues||'',teamMission:cfgMap2.teamMission||'',teamGoal:cfgMap2.teamGoal||'',teamValues:cfgMap2.teamValues||''},monthly:[],daily:[],weekly:[],problems:(probs2||[]),corrective:(corr2||[]),escalations:(esc2||[]),partners:[],comments:(com2||[]),charts:[0,1,2,3,4].map(i=>(charts2||[]).filter(r=>r.chart_idx===i).map(r=>({label:fmtLabel(r.label),value:r.value,plan:r.plan}))),agreements:{active:0,inactive:0,problem:[],configured:true},chartsConfig:agCfg2?.[0]?.config||null,updatedAt:new Date().toISOString()};
+      const prefData = {team,meta:{teamName:cfgMap2.teamName||team,companyMission:cfgMap2.companyMission||'',companyValues:cfgMap2.companyValues||'',teamMission:cfgMap2.teamMission||'',teamGoal:cfgMap2.teamGoal||'',teamValues:cfgMap2.teamValues||''},monthly:[],daily:[],weekly:[],problems:(probs2||[]),corrective:(corr2||[]),escalations:(esc2||[]),partners:[],comments:(com2||[]),charts:Array.from({length:getKpiCount(team)+5},(_,i)=>(charts2||[]).filter(r=>r.chart_idx===i).map(r=>({label:fmtLabel(r.label),value:r.value,plan:r.plan}))),agreements:{active:0,inactive:0,problem:[],configured:true},chartsConfig:agCfg2?.[0]?.config||null,updatedAt:new Date().toISOString()};
       sessionStorage.setItem(CACHE_KEY, JSON.stringify({ data: prefData, ts: Date.now() }));
     } catch(e) {
       // Тихо ігноруємо помилки prefetch
@@ -4662,3 +4743,12 @@ if (sessionStorage.getItem('openPlushka') === '1') {
   sessionStorage.removeItem('openPlushka');
   setTimeout(() => toggleLeaderboard(), 500);
 }
+
+// ── Scroll-to-top button ──
+(function(){
+  var btn = document.getElementById('scrollTopBtn');
+  if(!btn) return;
+  window.addEventListener('scroll', function(){
+    btn.classList.toggle('visible', window.scrollY > 400);
+  });
+})();
