@@ -79,21 +79,15 @@ function getSelectedTeam() {
 function onTeamChange() {
   try { sessionStorage.setItem('selected_team', getSelectedTeam()); } catch(e) {}
   // Повністю очищаємо дані попередньої команди
-  chartConfigs = JSON.parse(JSON.stringify(DEFAULT_CHARTS));
+  chartConfigs = JSON.parse(JSON.stringify(getDefaultCharts(getSelectedTeam())));
   fullData = null;
   cachedFullData = null;
   allProblems = [];
   allEscalations = [];
   allCorrective = [];
   allComments = [];
-  // Знищуємо всі Chart.js інстанси
-  for (const key of Object.keys(charts)) {
-    if (charts[key]) { charts[key].destroy(); delete charts[key]; }
-  }
-  // Очищаємо DOM графіків
-  document.querySelectorAll('#chartTabRow .mtab').forEach((btn,i) => {
-    btn.textContent = 'Графік '+(i+1);
-  });
+  // Перебудовуємо сітку графіків для нової команди
+  buildChartsGrid(getSelectedTeam());
   // Скасовуємо попередній refreshTimer
   clearTimeout(refreshTimer);
   // Скидаємо фільтри року/місяця
@@ -833,13 +827,12 @@ function renderAll(data) {
   // Завантажуємо конфіг графіків ПЕРЕД рендером KPI
   if (data.chartsConfig && Array.isArray(data.chartsConfig) && data.chartsConfig.length > 0) {
     chartConfigs = data.chartsConfig;
-    document.querySelectorAll('#chartTabRow .mtab').forEach((btn,i) => {
-      btn.textContent = chartConfigs[i]?.title || ('Графік '+(i+1));
-    });
   } else {
     // Якщо конфіг не прийшов — ресетимо до дефолту
-    chartConfigs = JSON.parse(JSON.stringify(DEFAULT_CHARTS));
+    chartConfigs = JSON.parse(JSON.stringify(getDefaultCharts(getSelectedTeam())));
   }
+  // Перебудовуємо сітку та вкладки
+  buildChartsGrid(getSelectedTeam());
   renderMeta(data.meta);
   applyMonthFilter(data);
 }
@@ -1297,7 +1290,7 @@ function mkChart(id, cfg) {
 // 5 НАЛАШТОВУВАНИХ ГРАФІКІВ (кожен — свій аркуш)
 // ════════════════════════════════════════════════
 
-const DEFAULT_CHARTS = [
+const GENERIC_DEFAULTS = [
   { title:'Графік 1', tooltip:'Значення', type:'bar', color:'#d4a017', lineColor:'#1a9e5c', unit:'', min:0, max:null, showPlan:true },
   { title:'Графік 2', tooltip:'Значення', type:'bar', color:'#1a6fb5', lineColor:'#1a9e5c', unit:'', min:0, max:null, showPlan:true },
   { title:'Графік 3', tooltip:'Значення', type:'bar', color:'#1a9e5c', lineColor:'#c0392b', unit:'', min:0, max:null, showPlan:true },
@@ -1305,8 +1298,169 @@ const DEFAULT_CHARTS = [
   { title:'Графік 5', tooltip:'Значення', type:'line', color:'#1a6fb5', lineColor:'#1a9e5c', unit:'', min:0, max:null, showPlan:true },
 ];
 
+// KPI-показники для кожної команди (з документу "KPI Команд")
+const TEAM_KPI_CHARTS = {
+  'Бухгалтерія': [
+    { title:'Зарплата та відомості (строк до 7-го)', tooltip:'Днів', type:'bar', color:'#d4a017', lineColor:'#1a9e5c', unit:'дн', min:0, max:null, showPlan:true, planValue:7, planDir:'below' },
+    { title:'Проведення документів в BAS', tooltip:'%', type:'bar', color:'#1a6fb5', lineColor:'#1a9e5c', unit:'%', min:0, max:100, showPlan:true, planValue:100, planDir:'above' },
+    { title:'Документи на відвантаження (до 12:00)', tooltip:'%', type:'bar', color:'#1a9e5c', lineColor:'#c0392b', unit:'%', min:0, max:100, showPlan:true, planValue:100, planDir:'above' },
+    { title:'Документи через ЕДО', tooltip:'%', type:'bar', color:'#c0392b', lineColor:'#1a9e5c', unit:'%', min:0, max:100, showPlan:true, planValue:50, planDir:'above' },
+  ],
+  'Диспетчерська': [
+    { title:'Строки виробництва (до 2 днів)', tooltip:'Днів', type:'bar', color:'#d4a017', lineColor:'#1a9e5c', unit:'дн', min:0, max:null, showPlan:true, planValue:2, planDir:'below' },
+    { title:'Маршрутні карти (1 доба)', tooltip:'Годин', type:'bar', color:'#1a6fb5', lineColor:'#1a9e5c', unit:'год', min:0, max:null, showPlan:true, planValue:24, planDir:'below' },
+    { title:'Приходні ордери (до 1 дня)', tooltip:'Днів', type:'bar', color:'#1a9e5c', lineColor:'#c0392b', unit:'дн', min:0, max:null, showPlan:true, planValue:1, planDir:'below' },
+    { title:'Дозамовлення при помилках', tooltip:'Кількість', type:'bar', color:'#c0392b', lineColor:'#1a9e5c', unit:'шт', min:0, max:null, showPlan:true },
+  ],
+  'Техкомпас': [
+    { title:'Ресурсні специфікації (строк до 8 дн)', tooltip:'Днів', type:'bar', color:'#d4a017', lineColor:'#1a9e5c', unit:'дн', min:0, max:null, showPlan:true, planValue:8, planDir:'below' },
+    { title:'Якість специфікацій (0 помилок)', tooltip:'Помилок', type:'bar', color:'#1a6fb5', lineColor:'#1a9e5c', unit:'шт', min:0, max:null, showPlan:true, planValue:0, planDir:'below' },
+    { title:'Програми розкрою та креслення', tooltip:'%', type:'bar', color:'#1a9e5c', lineColor:'#c0392b', unit:'%', min:0, max:100, showPlan:true, planValue:100, planDir:'above' },
+  ],
+  'Портал знань': [
+    { title:'КД в дедлайнах (90% вчасно)', tooltip:'%', type:'bar', color:'#d4a017', lineColor:'#1a9e5c', unit:'%', min:0, max:100, showPlan:true, planValue:90, planDir:'above' },
+    { title:'Чистота КД (≤1 інцидент)', tooltip:'Інцидентів', type:'bar', color:'#1a6fb5', lineColor:'#1a9e5c', unit:'шт', min:0, max:null, showPlan:true, planValue:1, planDir:'below' },
+  ],
+  'Кулібіни': [
+    { title:'Дедлайни (≤10% прострочень)', tooltip:'%', type:'bar', color:'#d4a017', lineColor:'#1a9e5c', unit:'%', min:0, max:null, showPlan:true, planValue:10, planDir:'below' },
+    { title:'Повернення КД (≤10 креслень)', tooltip:'Креслень', type:'bar', color:'#1a6fb5', lineColor:'#1a9e5c', unit:'шт', min:0, max:null, showPlan:true, planValue:10, planDir:'below' },
+  ],
+  'Тойота': [
+    { title:'Готова техніка в строк (95%)', tooltip:'%', type:'bar', color:'#d4a017', lineColor:'#1a9e5c', unit:'%', min:0, max:100, showPlan:true, planValue:95, planDir:'above' },
+    { title:'Рекламації (<1 зовн, <5 внутр)', tooltip:'Кількість', type:'bar', color:'#1a6fb5', lineColor:'#1a9e5c', unit:'шт', min:0, max:null, showPlan:true, planValue:5, planDir:'below' },
+    { title:'ОП (=0 порушень)', tooltip:'Порушень', type:'bar', color:'#c0392b', lineColor:'#1a9e5c', unit:'шт', min:0, max:null, showPlan:true, planValue:0, planDir:'below' },
+  ],
+  'Майстри ланцюгів': [
+    { title:'Своєчасність поставок', tooltip:'%', type:'bar', color:'#d4a017', lineColor:'#1a9e5c', unit:'%', min:0, max:100, showPlan:true, planValue:95, planDir:'above' },
+    { title:'Закриття документів (до 10-го)', tooltip:'%', type:'bar', color:'#1a6fb5', lineColor:'#1a9e5c', unit:'%', min:0, max:100, showPlan:true, planValue:100, planDir:'above' },
+  ],
+  'Склад': [
+    { title:'Комплектація МЛ (100%, 3 дні)', tooltip:'%', type:'bar', color:'#d4a017', lineColor:'#1a9e5c', unit:'%', min:0, max:100, showPlan:true, planValue:100, planDir:'above' },
+    { title:'Оприбуткування ТМЦ (2 дні)', tooltip:'Днів', type:'bar', color:'#1a6fb5', lineColor:'#1a9e5c', unit:'дн', min:0, max:null, showPlan:true, planValue:2, planDir:'below' },
+    { title:'Строк видачі ТМЦ', tooltip:'Днів', type:'bar', color:'#1a9e5c', lineColor:'#c0392b', unit:'дн', min:0, max:null, showPlan:true },
+    { title:'Наявність на дату відвантаження', tooltip:'%', type:'bar', color:'#c0392b', lineColor:'#1a9e5c', unit:'%', min:0, max:100, showPlan:true, planValue:100, planDir:'above' },
+  ],
+  'Локомотив': [
+    { title:'Реалізація (грн)', tooltip:'грн', type:'bar', color:'#d4a017', lineColor:'#1a9e5c', unit:'грн', min:0, max:null, showPlan:true },
+    { title:'Кількість ТКП', tooltip:'ТКП', type:'bar', color:'#1a6fb5', lineColor:'#1a9e5c', unit:'шт', min:0, max:null, showPlan:true },
+    { title:'Кількість зустрічей', tooltip:'Зустрічей', type:'bar', color:'#1a9e5c', lineColor:'#c0392b', unit:'шт', min:0, max:null, showPlan:true },
+    { title:'Кількість дзвінків', tooltip:'Дзвінків', type:'bar', color:'#c0392b', lineColor:'#1a9e5c', unit:'шт', min:0, max:null, showPlan:true },
+    { title:'Якість дзвінків', tooltip:'Оцінка', type:'line', color:'#1a6fb5', lineColor:'#1a9e5c', unit:'', min:0, max:null, showPlan:true },
+  ],
+  'Маркетинг': [
+    { title:'Кількість лідів (MQL)', tooltip:'Лідів', type:'bar', color:'#d4a017', lineColor:'#1a9e5c', unit:'шт', min:0, max:null, showPlan:true },
+    { title:'Вартість ліда (CPL)', tooltip:'грн', type:'bar', color:'#1a6fb5', lineColor:'#1a9e5c', unit:'грн', min:0, max:null, showPlan:true },
+  ],
+  'Ремкомплект': [
+    { title:'Дзвінки → угода (конверсія)', tooltip:'%', type:'bar', color:'#d4a017', lineColor:'#1a9e5c', unit:'%', min:0, max:null, showPlan:true },
+    { title:'Сума відвантаження', tooltip:'грн', type:'bar', color:'#1a6fb5', lineColor:'#1a9e5c', unit:'грн', min:0, max:null, showPlan:true },
+    { title:'План-факт по грошах', tooltip:'%', type:'bar', color:'#1a9e5c', lineColor:'#c0392b', unit:'%', min:0, max:100, showPlan:true, planValue:100, planDir:'above' },
+  ],
+  'Фіксики': [
+    { title:'Оцінка екосистеми BAS (4.5/5)', tooltip:'Оцінка', type:'bar', color:'#d4a017', lineColor:'#1a9e5c', unit:'', min:0, max:5, showPlan:true, planValue:4.5, planDir:'above' },
+  ],
+  'Синергія': [
+    { title:'Оцінка роботи команди (4.5/5)', tooltip:'Оцінка', type:'bar', color:'#d4a017', lineColor:'#1a9e5c', unit:'', min:0, max:5, showPlan:true, planValue:4.5, planDir:'above' },
+    { title:'Комплектація штату (дні закриття)', tooltip:'Днів', type:'bar', color:'#1a6fb5', lineColor:'#1a9e5c', unit:'дн', min:0, max:null, showPlan:true },
+    { title:'Кадрове діловодство (0 помилок)', tooltip:'Помилок', type:'bar', color:'#1a9e5c', lineColor:'#c0392b', unit:'шт', min:0, max:null, showPlan:true, planValue:0, planDir:'below' },
+  ],
+  'Беркут': [
+    { title:'Працююче обладнання (простої)', tooltip:'Годин', type:'bar', color:'#d4a017', lineColor:'#1a9e5c', unit:'год', min:0, max:null, showPlan:true, planValue:0, planDir:'below' },
+    { title:'Планово-попередж. ремонт', tooltip:'%', type:'bar', color:'#1a6fb5', lineColor:'#1a9e5c', unit:'%', min:0, max:100, showPlan:true, planValue:100, planDir:'above' },
+  ],
+  'Ефективність': [
+    { title:'Доступність IT (0 простоїв, SLA)', tooltip:'%', type:'bar', color:'#d4a017', lineColor:'#1a9e5c', unit:'%', min:0, max:100, showPlan:true, planValue:100, planDir:'above' },
+    { title:'Якість продукції ОТК (0 дефектів)', tooltip:'Дефектів', type:'bar', color:'#1a6fb5', lineColor:'#1a9e5c', unit:'шт', min:0, max:null, showPlan:true, planValue:0, planDir:'below' },
+    { title:'Безпека праці ОП (0 інцидентів)', tooltip:'Інцидентів', type:'bar', color:'#c0392b', lineColor:'#1a9e5c', unit:'шт', min:0, max:null, showPlan:true, planValue:0, planDir:'below' },
+  ],
+};
+
+// Кількість KPI-графіків для команди
+function getKpiCount(team) {
+  return (TEAM_KPI_CHARTS[team] || []).length;
+}
+
+// Повертає дефолтні графіки: KPI + загальні
+function getDefaultCharts(team) {
+  const kpi = TEAM_KPI_CHARTS[team] || [];
+  return [...kpi, ...GENERIC_DEFAULTS];
+}
+const DEFAULT_CHARTS = GENERIC_DEFAULTS;
+
 let chartConfigs = [];
 let currentChartTab = 0;
+
+// Динамічна побудова HTML-блоків графіків (KPI + загальні)
+function buildChartsGrid(team) {
+  const kpiCount = getKpiCount(team);
+  const grid = document.getElementById('chartsGrid');
+  if (!grid) return;
+
+  // Знищуємо старі Chart.js інстанси
+  for (const key of Object.keys(charts)) {
+    if (charts[key] && key.startsWith('userChart')) { charts[key].destroy(); delete charts[key]; }
+  }
+
+  let html = '';
+
+  // ── Блок KPI (якщо є для команди) ──
+  if (kpiCount > 0) {
+    html += `<div style="grid-column:1/-1;margin-bottom:4px">
+      <div class="charts-block-header charts-block-kpi">📊 KPI Показники</div>
+    </div>`;
+    for (let i = 0; i < kpiCount; i++) {
+      const cfg = chartConfigs[i] || getDefaultCharts(team)[i];
+      const title = cfg?.title || ('KPI ' + (i + 1));
+      const span = (i === kpiCount - 1 && kpiCount % 2 === 1) ? ' style="grid-column:1/-1"' : '';
+      html += `<div class="section" id="chartBox${i}"${span}>
+        <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:8px">
+          <div class="section-title" style="margin-bottom:0;flex:1"><span id="chartTitle${i}">${escHtml(title)}</span></div>
+          <button class="add-inline-btn" onclick="openChartDataAdd(${i})">+ Дані</button> <button class="add-inline-btn" onclick="openChartDataEdit(${i})" style="color:var(--c-muted)">✎ Редагувати</button>
+        </div>
+        <div class="chart-wrap" style="height:160px"><canvas id="userChart${i}"></canvas></div>
+      </div>`;
+    }
+  }
+
+  // ── Блок загальних графіків ──
+  html += `<div style="grid-column:1/-1;margin-bottom:4px;margin-top:${kpiCount > 0 ? '10' : '0'}px">
+    <div class="charts-block-header charts-block-generic">📈 Графіки</div>
+  </div>`;
+  for (let g = 0; g < 5; g++) {
+    const idx = kpiCount + g;
+    const cfg = chartConfigs[idx] || getDefaultCharts(team)[idx];
+    const title = cfg?.title || ('Графік ' + (g + 1));
+    const span = (g === 4) ? ' style="grid-column:1/-1"' : '';
+    html += `<div class="section" id="chartBox${idx}"${span}>
+      <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:8px">
+        <div class="section-title" style="margin-bottom:0;flex:1"><span id="chartTitle${idx}">${escHtml(title)}</span></div>
+        <button class="add-inline-btn" onclick="openChartDataAdd(${idx})">+ Дані</button> <button class="add-inline-btn" onclick="openChartDataEdit(${idx})" style="color:var(--c-muted)">✎ Редагувати</button>
+      </div>
+      <div class="chart-wrap" style="height:160px"><canvas id="userChart${idx}"></canvas></div>
+    </div>`;
+  }
+
+  grid.innerHTML = html;
+
+  // Оновлюємо вкладки в модалці налаштувань
+  buildChartTabs(team);
+}
+
+// Перебудова вкладок у модалці налаштувань
+function buildChartTabs(team) {
+  const tabRow = document.getElementById('chartTabRow');
+  if (!tabRow) return;
+  const kpiCount = getKpiCount(team);
+  const total = kpiCount + 5;
+  let html = '';
+  for (let i = 0; i < total; i++) {
+    const cfg = chartConfigs[i] || getDefaultCharts(team)[i];
+    const title = cfg?.title || ('Графік ' + (i + 1 - kpiCount));
+    const active = i === currentChartTab ? ' active' : '';
+    html += `<button class="mtab${active}" onclick="switchChartTab(${i},this)">${escHtml(title)}</button>`;
+  }
+  tabRow.innerHTML = html;
+}
 
 function getChartStorageKey() {
   return 'chartsConfig_' + getSelectedTeam(); // fallback key (не використовується)
@@ -1321,10 +1475,10 @@ async function loadChartConfigs() {
     if (data.config && Array.isArray(data.config) && data.config.length > 0) {
       chartConfigs = data.config;
     } else {
-      chartConfigs = JSON.parse(JSON.stringify(DEFAULT_CHARTS));
+      chartConfigs = JSON.parse(JSON.stringify(getDefaultCharts(getSelectedTeam())));
     }
   } catch(e) {
-    chartConfigs = JSON.parse(JSON.stringify(DEFAULT_CHARTS));
+    chartConfigs = JSON.parse(JSON.stringify(getDefaultCharts(getSelectedTeam())));
   }
 }
 
@@ -1530,7 +1684,8 @@ function renderUserChart(idx, fullData) {
 }
 
 function renderAllUserCharts(fullData) {
-  for (let i = 0; i < 5; i++) renderUserChart(i, fullData);
+  const total = chartConfigs.length || (getKpiCount(getSelectedTeam()) + 5);
+  for (let i = 0; i < total; i++) renderUserChart(i, fullData);
 }
 
 // ── НАЛАШТУВАННЯ ГРАФІКІВ ────────────────────
@@ -1554,7 +1709,7 @@ function switchChartTab(idx, btn) {
 }
 
 function renderChartSettingsPanel(idx) {
-  const cfg = chartConfigs[idx] || DEFAULT_CHARTS[idx];
+  const cfg = chartConfigs[idx] || getDefaultCharts(getSelectedTeam())[idx];
   document.getElementById('chartSettingsBody').innerHTML = `
     <div class="form-section">
       <div class="form-section-label">Загальне</div>
@@ -1700,11 +1855,10 @@ async function saveAllTriggers() {
 
 async function resetChartSettings() {
   if (!confirm('Скинути всі графіки до стандартних?')) return;
-  chartConfigs = JSON.parse(JSON.stringify(DEFAULT_CHARTS));
+  chartConfigs = JSON.parse(JSON.stringify(getDefaultCharts(getSelectedTeam())));
   await saveChartConfigsToStorage();
-  document.querySelectorAll('#chartTabRow .mtab').forEach((btn,i) => {
-    btn.textContent = chartConfigs[i].title || ('Графік '+(i+1));
-  });
+  buildChartTabs(getSelectedTeam());
+  buildChartsGrid(getSelectedTeam());
   renderChartSettingsPanel(currentChartTab);
   const dataToUse = cachedFullData || fullData;
   if (dataToUse) renderAllUserCharts(dataToUse);
