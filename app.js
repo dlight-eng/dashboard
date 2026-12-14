@@ -1404,13 +1404,14 @@ function buildChartsGrid(team) {
   let html = '';
 
   // ── Блок KPI (якщо є для команди) ──
+  const kpiDefaults = TEAM_KPI_CHARTS[team] || [];
   if (kpiCount > 0) {
     html += `<div style="grid-column:1/-1;margin-bottom:4px">
       <div class="charts-block-header charts-block-kpi">📊 KPI Показники</div>
     </div>`;
     for (let i = 0; i < kpiCount; i++) {
-      const cfg = chartConfigs[i] || getDefaultCharts(team)[i];
-      const title = cfg?.title || ('KPI ' + (i + 1));
+      // Назва KPI завжди з TEAM_KPI_CHARTS, не зі збережених конфігів
+      const title = kpiDefaults[i]?.title || ('KPI ' + (i + 1));
       const span = (i === kpiCount - 1 && kpiCount % 2 === 1) ? ' style="grid-column:1/-1"' : '';
       html += `<div class="section" id="chartBox${i}"${span}>
         <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:8px">
@@ -1477,8 +1478,20 @@ async function loadChartConfigs() {
     } else {
       chartConfigs = JSON.parse(JSON.stringify(getDefaultCharts(getSelectedTeam())));
     }
+    // Примусово ставимо KPI-назви з TEAM_KPI_CHARTS
+    applyKpiTitles(getSelectedTeam());
   } catch(e) {
     chartConfigs = JSON.parse(JSON.stringify(getDefaultCharts(getSelectedTeam())));
+  }
+}
+
+// Примусово ставить назви KPI-графіків з TEAM_KPI_CHARTS (не залежить від збережених конфігів)
+function applyKpiTitles(team) {
+  const kpiDefs = TEAM_KPI_CHARTS[team] || [];
+  for (let i = 0; i < kpiDefs.length; i++) {
+    if (chartConfigs[i]) {
+      chartConfigs[i].title = kpiDefs[i].title;
+    }
   }
 }
 
@@ -1520,7 +1533,12 @@ function renderUserChart(idx, fullData) {
   const cfg = chartConfigs[idx];
   if (!cfg) return;
 
-  setText('chartTitle' + idx, cfg.title || ('Графік ' + (idx+1)));
+  // Для KPI-графіків назва завжди з TEAM_KPI_CHARTS
+  const team = getSelectedTeam();
+  const kpiCount = getKpiCount(team);
+  const kpiDefs = TEAM_KPI_CHARTS[team] || [];
+  const title = (idx < kpiCount && kpiDefs[idx]) ? kpiDefs[idx].title : (cfg.title || ('Графік ' + (idx + 1 - kpiCount)));
+  setText('chartTitle' + idx, title);
 
   let chartData = [...((fullData?.charts || [])[idx] || [])];
 
