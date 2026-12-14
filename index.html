@@ -2022,17 +2022,14 @@ async function saveChartConfigsToStorage() {
   }
 }
 
-// ── Міграція chart_data: зсув старих індексів 0-4 → kpiCount..kpiCount+4 ──
-// v3: безпечна версія через PATCH (не видаляє дані)
-async function migrateChartIndices() {
-  const MIGRATED_KEY = 'chart_idx_migrated_v3';
-  if (localStorage.getItem(MIGRATED_KEY)) return;
+// ── Зворотна міграція: повертаємо дані з kpiCount..kpiCount+4 назад на 0..4 ──
+// v4: скасовує попередні міграції v2/v3, щоб старі дані залишались на індексах 0-4
+async function reverseChartMigration() {
+  const KEY = 'chart_migration_reversed_v4';
+  if (localStorage.getItem(KEY)) return;
 
-  localStorage.removeItem('chart_idx_migrated_v2');
-
-  console.log('[Migration v3] Перевірка та міграція chart_data індексів...');
-  let migrated = 0;
-  const lost = [];
+  console.log('[Reverse v4] Перевірка та повернення chart_data на індекси 0-4...');
+  let reversed = 0;
 
   for (const team of TEAMS_LIST) {
     const kpiCount = getKpiCount(team);
@@ -2040,61 +2037,55 @@ async function migrateChartIndices() {
 
     const enc = encodeURIComponent(team);
     try {
-      const allRows = await supaGet('chart_data', `team=eq.${enc}&select=id,chart_idx,label,value,plan`);
-
-      if (!allRows || allRows.length === 0) {
-        lost.push(team);
-        console.warn(`[Migration v3] ${team}: даних немає — можливо втрачені попередньою міграцією`);
-        continue;
-      }
+      const allRows = await supaGet('chart_data', `team=eq.${enc}&select=id,chart_idx`);
+      if (!allRows || allRows.length === 0) continue;
 
       const maxIdx = Math.max(...allRows.map(r => r.chart_idx));
-      if (maxIdx > 4) {
-        console.log(`[Migration v3] ${team}: maxIdx=${maxIdx}, вже мігровано — пропускаємо`);
+      if (maxIdx <= 4) {
+        console.log(`[Reverse v4] ${team}: maxIdx=${maxIdx}, дані вже на 0-4 — OK`);
         continue;
       }
 
-      for (let oldIdx = 4; oldIdx >= 0; oldIdx--) {
-        const newIdx = oldIdx + kpiCount;
-        if (oldIdx === newIdx) continue;
+      // Дані були зсунуті міграцією v2/v3: повертаємо kpiCount+g → g (від найменшого, щоб не було конфліктів)
+      console.log(`[Reverse v4] ${team}: maxIdx=${maxIdx}, повертаємо на 0-4...`);
+      for (let g = 0; g < 5; g++) {
+        const fromIdx = kpiCount + g;
+        if (fromIdx <= g) continue;
         try {
-          await supaPatch('chart_data', `team=eq.${enc}&chart_idx=eq.${oldIdx}`, { chart_idx: newIdx });
+          await supaPatch('chart_data', `team=eq.${enc}&chart_idx=eq.${fromIdx}`, { chart_idx: g });
         } catch(e) {
-          console.warn(`[Migration v3] ${team} idx ${oldIdx}→${newIdx}:`, e.message);
+          console.warn(`[Reverse v4] ${team} idx ${fromIdx}→${g}:`, e.message);
         }
       }
 
+      // Повертаємо charts_config: якщо розширений (>5 елементів), витягуємо оригінальні 5 generic
       const cfgRows = await supaGet('charts_config', `team=eq.${enc}&select=config`);
       if (cfgRows?.[0]?.config && Array.isArray(cfgRows[0].config)) {
-        const oldCfg = cfgRows[0].config;
-        if (oldCfg.length <= 5) {
-          const defaults = getDefaultCharts(team);
-          const newCfg = [...defaults.slice(0, kpiCount), ...oldCfg];
-          while (newCfg.length < kpiCount + 5) {
-            newCfg.push(defaults[newCfg.length] || GENERIC_DEFAULTS[newCfg.length - kpiCount]);
-          }
-          await supaUpsert('charts_config', { team, config: newCfg, updated_at: new Date().toISOString() }, 'team');
+        const cfg = cfgRows[0].config;
+        if (cfg.length > 5) {
+          const genericConfigs = cfg.slice(kpiCount, kpiCount + 5);
+          await supaUpsert('charts_config', { team, config: genericConfigs, updated_at: new Date().toISOString() }, 'team');
+          console.log(`[Reverse v4] ${team}: charts_config повернуто до 5 елементів`);
         }
       }
 
-      migrated++;
-      console.log(`[Migration v3] ${team}: зсунуто індекси на +${kpiCount}`);
+      reversed++;
+      console.log(`[Reverse v4] ${team}: дані повернуто на індекси 0-4`);
     } catch(e) {
-      console.warn(`[Migration v3] Помилка для ${team}:`, e.message);
+      console.warn(`[Reverse v4] Помилка для ${team}:`, e.message);
     }
   }
 
-  if (lost.length > 0) {
-    console.error(`[Migration v3] ⚠️ Команди без даних (можливо втрачені v2): ${lost.join(', ')}`);
-  }
+  localStorage.removeItem('chart_idx_migrated_v3');
+  localStorage.removeItem('chart_idx_migrated_v2');
+  localStorage.setItem(KEY, Date.now().toString());
 
-  localStorage.setItem(MIGRATED_KEY, Date.now().toString());
-  if (migrated > 0) {
-    console.log(`[Migration v3] Завершено. Мігровано ${migrated} команд. Перезавантаження...`);
+  if (reversed > 0) {
+    console.log(`[Reverse v4] Завершено. Повернуто ${reversed} команд. Перезавантаження...`);
     for (const t of TEAMS_LIST) sessionStorage.removeItem('dash_' + t);
     location.reload();
   } else {
-    console.log('[Migration v3] Нічого мігрувати не потрібно.');
+    console.log('[Reverse v4] Всі дані вже на правильних індексах.');
   }
 }
 
@@ -3249,7 +3240,7 @@ document.addEventListener('keydown', e => {
   if(e.key==='Escape') { closeModal(); closeChartSettings(); closeQuickAdd(); closeMissionEdit(); closeRules(); closeCalc(); closeChartEdit(); }
 });
 
-loadSavedTeam().then(() => migrateChartIndices()).then(() => loadData()).then(() => {
+loadSavedTeam().then(() => reverseChartMigration()).then(() => loadData()).then(() => {
   // Після завантаження поточної команди — фоново завантажуємо всі інші
   prefetchAllTeams();
 });
