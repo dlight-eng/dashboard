@@ -1510,47 +1510,58 @@ async function saveChartConfigsToStorage() {
 }
 
 // ── Міграція chart_data: зсув старих індексів 0-4 → kpiCount..kpiCount+4 ──
+// v3: безпечна версія через PATCH (не видаляє дані)
 async function migrateChartIndices() {
-  const MIGRATED_KEY = 'chart_idx_migrated_v2';
+  const MIGRATED_KEY = 'chart_idx_migrated_v3';
   if (localStorage.getItem(MIGRATED_KEY)) return;
 
-  console.log('[Migration] Перевірка та міграція chart_data індексів...');
+  // Очищуємо прапорець попередньої (зламаної) міграції
+  localStorage.removeItem('chart_idx_migrated_v2');
+
+  console.log('[Migration v3] Перевірка та міграція chart_data індексів...');
   let migrated = 0;
+  const lost = [];
 
   for (const team of TEAMS_LIST) {
     const kpiCount = getKpiCount(team);
-    if (kpiCount === 0) continue; // нема KPI — нічого зсувати
+    if (kpiCount === 0) continue;
 
     const enc = encodeURIComponent(team);
     try {
-      // Завантажуємо всі дані графіків команди
       const allRows = await supaGet('chart_data', `team=eq.${enc}&select=id,chart_idx,label,value,plan`);
-      if (!allRows || allRows.length === 0) continue;
 
-      // Перевіряємо чи є дані з індексами >= kpiCount (вже мігровано?)
-      const hasNewIndices = allRows.some(r => r.chart_idx >= kpiCount);
-      if (hasNewIndices) continue; // вже мігровано для цієї команди
+      // Якщо даних взагалі немає — можливо v2 видалила, логуємо
+      if (!allRows || allRows.length === 0) {
+        lost.push(team);
+        console.warn(`[Migration v3] ${team}: даних немає — можливо втрачені попередньою міграцією`);
+        continue;
+      }
 
-      // Всі дані мають старі індекси 0-4 → зсуваємо на kpiCount
-      // Видаляємо старі, вставляємо нові з правильними індексами
-      const newRows = allRows.map(r => ({
-        team, chart_idx: r.chart_idx + kpiCount,
-        label: r.label, value: r.value, plan: r.plan
-      }));
+      // Якщо є дані з індексом > 4 — вже мігровано (v2 успішно або вручну)
+      const maxIdx = Math.max(...allRows.map(r => r.chart_idx));
+      if (maxIdx > 4) {
+        console.log(`[Migration v3] ${team}: maxIdx=${maxIdx}, вже мігровано — пропускаємо`);
+        continue;
+      }
 
-      await supaDelete('chart_data', `team=eq.${enc}`);
-      if (newRows.length) await supaPost('chart_data', newRows);
+      // Безпечний зсув через PATCH: від найбільшого до найменшого, щоб не було конфліктів
+      for (let oldIdx = 4; oldIdx >= 0; oldIdx--) {
+        const newIdx = oldIdx + kpiCount;
+        if (oldIdx === newIdx) continue;
+        try {
+          await supaPatch('chart_data', `team=eq.${enc}&chart_idx=eq.${oldIdx}`, { chart_idx: newIdx });
+        } catch(e) {
+          console.warn(`[Migration v3] ${team} idx ${oldIdx}→${newIdx}:`, e.message);
+        }
+      }
 
-      // Мігруємо charts_config — зсуваємо конфіги аналогічно
+      // Мігруємо charts_config
       const cfgRows = await supaGet('charts_config', `team=eq.${enc}&select=config`);
       if (cfgRows?.[0]?.config && Array.isArray(cfgRows[0].config)) {
         const oldCfg = cfgRows[0].config;
-        // Старий конфіг мав 5 елементів (індекси 0-4 = загальні графіки)
-        // Новий: kpiCount KPI + 5 загальних
         if (oldCfg.length <= 5) {
           const defaults = getDefaultCharts(team);
           const newCfg = [...defaults.slice(0, kpiCount), ...oldCfg];
-          // Доповнюємо до потрібної довжини
           while (newCfg.length < kpiCount + 5) {
             newCfg.push(defaults[newCfg.length] || GENERIC_DEFAULTS[newCfg.length - kpiCount]);
           }
@@ -1559,20 +1570,23 @@ async function migrateChartIndices() {
       }
 
       migrated++;
-      console.log(`[Migration] ${team}: зсунуто ${allRows.length} записів на +${kpiCount}`);
+      console.log(`[Migration v3] ${team}: зсунуто індекси на +${kpiCount}`);
     } catch(e) {
-      console.warn(`[Migration] Помилка для ${team}:`, e.message);
+      console.warn(`[Migration v3] Помилка для ${team}:`, e.message);
     }
+  }
+
+  if (lost.length > 0) {
+    console.error(`[Migration v3] ⚠️ Команди без даних (можливо втрачені v2): ${lost.join(', ')}`);
   }
 
   localStorage.setItem(MIGRATED_KEY, Date.now().toString());
   if (migrated > 0) {
-    console.log(`[Migration] Завершено. Мігровано ${migrated} команд. Перезавантаження...`);
-    // Очищуємо кеш і перезавантажуємо
+    console.log(`[Migration v3] Завершено. Мігровано ${migrated} команд. Перезавантаження...`);
     for (const t of TEAMS_LIST) sessionStorage.removeItem('dash_' + t);
     location.reload();
   } else {
-    console.log('[Migration] Нічого мігрувати не потрібно.');
+    console.log('[Migration v3] Нічого мігрувати не потрібно.');
   }
 }
 
