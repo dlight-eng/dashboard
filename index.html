@@ -639,11 +639,11 @@ select.field-input{cursor:pointer}
       <div class="header-divider"></div>
       <div class="brand-name" id="hTeamName"></div>
       <select class="month-select" id="teamSelect" onchange="onTeamChange()">
-        <option>Беркут</option><option>Бухгалтерія</option><option>Ефективність</option>
+        <option>Беркут</option><option>Бухгалтерія</option><option>Диспетчерська</option><option>Ефективність</option>
         <option>Кулібіни</option><option>Локомотив</option><option>Майстри ланцюгів</option>
-        <option>Медоїди</option><option>Портал знань</option><option>Ремкоплект</option>
+        <option>Маркетинг</option><option>Портал знань</option><option>Ремкоплект</option>
         <option>Синергія</option><option>Склад</option><option>Техкомпас</option>
-        <option selected>Тойота</option><option>Фіксики</option>
+        <option>Тестова</option><option selected>Тойота</option><option>Фіксики</option>
       </select>
       <select class="month-select" id="monthSelect" onchange="onMonthChange()">
         <option value="">Всі місяці</option>
@@ -1015,7 +1015,7 @@ const SUPA_URL = 'https://ejljwgxdgoaejwaffxdv.supabase.co';
 const SUPA_KEY = 'sb_publishable_0PZhEVmTnywUa11GNgW9NQ_QkEaCYcE';
 // Worker використовується тільки для B24 фото і синхронізації
 const API_URL  = 'https://dlight-dashboard.romashykhin.workers.dev';
-const TEAMS_LIST = ['Беркут','Бухгалтерія','Ефективність','Кулібіни','Локомотив','Майстри ланцюгів','Медоїди','Портал знань','Ремкоплект','Синергія','Склад','Техкомпас','Тойота','Фіксики'];
+const TEAMS_LIST = ['Беркут','Бухгалтерія','Диспетчерська','Ефективність','Кулібіни','Локомотив','Майстри ланцюгів','Маркетинг','Портал знань','Ремкоплект','Синергія','Склад','Техкомпас','Тестова','Тойота','Фіксики'];
 
 // Supabase REST API хелпер
 async function supa(table, params = '', method = 'GET', body = null) {
