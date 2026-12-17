@@ -3843,7 +3843,7 @@ async function renderWalletDetails(team) {
   let members = walletMembersCache[team];
   if (!members) {
     try {
-      const rows = await supaGet('team_members', `team=eq.${encodeURIComponent(team)}&select=b24_id,name,position,photo`);
+      const rows = await supaGet('team_members', `team=eq.${encodeURIComponent(team)}&select=b24_id,name,position,photo,wallet_offset`);
       members = rows || [];
       walletMembersCache[team] = members;
     } catch(e) {
