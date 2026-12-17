@@ -1186,7 +1186,8 @@ async function loadLeaderboard() {
         money:             get(10),  // K
         members:           get(11),  // L
         totalMoney:        get(12),  // M
-        note:              getStr(13), // N
+        month:             getStr(13), // N — місяць рядка
+        note:              getStr(14), // O
       });
     }
 
@@ -1204,10 +1205,21 @@ async function loadLeaderboard() {
   }
 }
 
-function renderLeaderboard(teams) {
-  if (!teams.length) {
+function renderLeaderboard(allTeams) {
+  if (!allTeams.length) {
     document.getElementById('lbContent').innerHTML = '<div style="text-align:center;padding:40px;color:var(--c-muted)">Немає даних</div>';
     return;
+  }
+
+  // Якщо є помісячні дані — показуємо останній місяць
+  const months = [...new Set(allTeams.map(t => t.month).filter(Boolean))].sort();
+  let teams;
+  if (months.length > 0) {
+    const lastMonth = months[months.length - 1];
+    teams = allTeams.filter(t => t.month === lastMonth);
+    teams.sort((a,b) => b.totalScore - a.totalScore);
+  } else {
+    teams = allTeams;
   }
 
   const maxScore   = Math.max(...teams.map(t => t.totalScore), 1);
@@ -3589,16 +3601,55 @@ function walletPromptPassword() {
 function calcTeamWallet(teamName) {
   const raw = lbData || [];
   if (!raw.length) return { totalPoints:0, totalLikes:0, totalMoneyPerPerson:0, wins:0, history:[], members:0 };
-  const sorted = [...raw].sort((a,b) => b.totalScore - a.totalScore);
-  const idx = sorted.findIndex(t => t.name === teamName);
-  if (idx === -1) return { totalPoints:0, totalLikes:0, totalMoneyPerPerson:0, wins:0, history:[], members:0 };
-  const row = sorted[idx];
-  // Використовуємо готові значення з Google Sheets
-  const totalPoints = row.totalScore || 0;
-  const totalLikes = row.likes || 0;
-  const totalMoneyPerPerson = row.money || 0;
-  const wins = (idx === 0 || idx === 1) ? 1 : 0;
-  return { totalPoints, totalLikes, totalMoneyPerPerson, wins, history: [], members: row.members || 0 };
+
+  // Групуємо по місяцях
+  const byMonth = new Map();
+  raw.forEach(r => {
+    if (!r.month) return;
+    if (!byMonth.has(r.month)) byMonth.set(r.month, []);
+    byMonth.get(r.month).push(r);
+  });
+
+  let totalPoints = 0;
+  let members = 0;
+  const history = [];
+
+  // Для кожного місяця — сортуємо, знаходимо місце команди, нараховуємо
+  for (const [month, teams] of byMonth) {
+    const sorted = [...teams].sort((a, b) => b.totalScore - a.totalScore);
+    const idx = sorted.findIndex(t => t.name === teamName);
+    if (idx === -1) continue;
+
+    const row = sorted[idx];
+    if (row.members > members) members = row.members;
+
+    let percent = 0;
+    if (idx === 0) percent = 100;
+    else if (idx === 1) percent = 50;
+
+    const earnedPoints = Math.round(row.totalScore * percent / 100 * 10) / 10;
+    const earnedLikes  = Math.round(earnedPoints / 10 * 10) / 10;
+    const earnedMoneyPerPerson = Math.round(earnedLikes * 200);
+
+    if (percent > 0) totalPoints += earnedPoints;
+
+    history.push({
+      month,
+      place: idx + 1,
+      teamScore: row.totalScore,
+      percent,
+      earnedPoints,
+      earnedLikes,
+      earnedMoneyPerPerson,
+      members: row.members,
+    });
+  }
+
+  const totalLikes = Math.round(totalPoints / 10 * 10) / 10;
+  const totalMoneyPerPerson = Math.round(totalLikes * 200);
+  const wins = history.filter(h => h.percent > 0).length;
+
+  return { totalPoints, totalLikes, totalMoneyPerPerson, wins, history, members };
 }
 function openDeductionModal(team, memberName, mode, editData) {
   walletModalMode = mode || 'deduct';
