@@ -3658,6 +3658,27 @@ async function deleteDeduction(id, team) {
 async function onDeductClick(team, memberName) { team=decodeURIComponent(team); memberName=decodeURIComponent(memberName); if(!(await walletPromptPassword())) return; openDeductionModal(team,memberName,'deduct'); }
 async function onAddClick(team, memberName) { team=decodeURIComponent(team); memberName=decodeURIComponent(memberName); if(!(await walletPromptPassword())) return; openDeductionModal(team,memberName,'add'); }
 async function onDeleteDeductClick(id, team) { team=decodeURIComponent(team); if(!(await walletPromptPassword())) return; await deleteDeduction(id,team); }
+async function setWalletOffset(team, memberName, b24Id, currentPerPerson) {
+  team = decodeURIComponent(team);
+  memberName = decodeURIComponent(memberName);
+  if (!(await walletPromptPassword())) return;
+  const current = walletMembersCache[team]?.find(m => m.name === memberName);
+  const currentOffset = current ? (parseFloat(current.wallet_offset)||0) : 0;
+  const val = prompt(`⚙️ Offset для ${memberName}\n\nВкажіть суму, яка була нарахована ДО приходу цього учасника.\nЦя сума буде віднята від загального нарахування.\n\nПоточний offset: ₴${currentOffset}\nНараховано команді: ₴${currentPerPerson}\n\nНовий offset (₴):`, currentOffset || currentPerPerson);
+  if (val === null) return;
+  const numVal = parseFloat(val);
+  if (isNaN(numVal) || numVal < 0) { alert('Невірне значення'); return; }
+  try {
+    const idField = b24Id ? `b24_id=eq.${b24Id}` : `name=eq.${encodeURIComponent(memberName)}&team=eq.${encodeURIComponent(team)}`;
+    await supaPatch('team_members', idField, { wallet_offset: numVal });
+    // Оновити кеш
+    if (current) current.wallet_offset = numVal;
+    delete walletMembersCache[team]; // скинути кеш для перезавантаження
+    showToast(`Offset для ${memberName} = ₴${numVal}`, 'success');
+    renderWalletDetails(team);
+  } catch(e) { alert('Помилка: ' + e.message); }
+}
+
 async function onEditDeductClick(id, team, memberName, amount, reason, date) {
   team=decodeURIComponent(team); memberName=decodeURIComponent(memberName); reason=decodeURIComponent(reason);
   if(!(await walletPromptPassword())) return;
@@ -3709,7 +3730,7 @@ async function renderWalletDetails(team) {
   box.innerHTML = '<div style="text-align:center;color:var(--c-muted);padding:40px 20px">Завантаження...</div>';
   const w = calcTeamWallet(team);
   let members = walletMembersCache[team];
-  if (!members) { try { members = await supaGet('team_members', `team=eq.${encodeURIComponent(team)}&select=b24_id,name,position,photo`)||[]; walletMembersCache[team]=members; } catch(e){members=[];} }
+  if (!members) { try { members = await supaGet('team_members', `team=eq.${encodeURIComponent(team)}&select=b24_id,name,position,photo,wallet_offset`)||[]; walletMembersCache[team]=members; } catch(e){members=[];} }
   const deductions = await loadDeductions(team);
   const perPerson = w.totalMoneyPerPerson;
   let summary = `<h3 style="margin:0 0 16px;font-size:16px">${escHtml(team)}</h3>
@@ -3729,18 +3750,23 @@ async function renderWalletDetails(team) {
       const md = getMemberDeductions(team, mName);
       const totalAdded = md.filter(d=>d.amount<0).reduce((s,d)=>s+Math.abs(d.amount),0);
       const totalDeducted = md.filter(d=>d.amount>0).reduce((s,d)=>s+d.amount,0);
-      const balance = perPerson + totalAdded - totalDeducted;
+      const offset = parseFloat(m.wallet_offset) || 0;
+      const effectiveEarned = Math.max(0, perPerson - offset);
+      const balance = effectiveEarned + totalAdded - totalDeducted;
+      const offsetLine = offset > 0 ? `<div class="m-row"><span>До приходу:</span><span style="color:var(--c-muted);font-size:10px">-₴${offset}</span></div>` : '';
       return `<div class="wallet-member">
         <div class="wallet-avatar">${photo}</div>
         <div class="m-name">${escHtml(mName)}</div>
         <div class="m-pos">${escHtml(m.position||'')}</div>
-        <div class="m-row"><span>Нараховано:</span><span class="m-cash">₴${perPerson}</span></div>
+        <div class="m-row"><span>Нараховано:</span><span class="m-cash">₴${effectiveEarned}</span></div>
+        ${offsetLine}
         ${totalAdded>0?`<div class="m-row"><span>Додано:</span><span style="color:#27ae60;font-weight:600">+₴${totalAdded}</span></div>`:''}
         ${totalDeducted>0?`<div class="m-row"><span>Списано:</span><span style="color:#e74c3c;font-weight:600">-₴${totalDeducted}</span></div>`:''}
         <div class="m-balance"><span>Залишок:</span><span class="bal-val">₴${balance}</span></div>
-        <div style="display:flex;gap:6px">
+        <div style="display:flex;gap:6px;flex-wrap:wrap">
           <button class="deduct-btn" onclick="onDeductClick('${escJsStr(team)}','${escJsStr(mName)}')">💳 Списати</button>
           <button class="deduct-btn" style="background:#e8f5e9;color:#27ae60;border-color:#a5d6a7" onclick="onAddClick('${escJsStr(team)}','${escJsStr(mName)}')">➕ Додати</button>
+          <button class="deduct-btn" style="background:#fff3e0;color:#e67e22;border-color:#f5c518;font-size:9px" onclick="setWalletOffset('${escJsStr(team)}','${escJsStr(mName)}',${m.b24_id||0},${perPerson})" title="Встановити суму, яка була до приходу цього учасника">⚙️ Offset</button>
         </div>
       </div>`;
     }).join('')}</div>`;
