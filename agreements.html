@@ -174,11 +174,11 @@ body{background:var(--c-bg);color:var(--c-text);font-family:var(--font);font-siz
     <span class="toolbar-label">Фільтр:</span>
     <select class="team-filter" id="filterTeam" onchange="highlightTeam()">
       <option value="">— Всі команди —</option>
-      <option>Беркут</option><option>Бухгалтерія</option><option>Ефективність</option>
+      <option>Беркут</option><option>Бухгалтерія</option><option>Диспетчерська</option><option>Ефективність</option>
       <option>Кулібіни</option><option>Локомотив</option><option>Майстри ланцюгів</option>
       <option>Маркетинг</option><option>Портал знань</option><option>Ремкоплект</option>
       <option>Синергія</option><option>Склад</option><option>Техкомпас</option>
-      <option>Тойота</option><option>Фіксики</option>
+      <option>Тестова</option><option>Тойота</option><option>Фіксики</option>
     </select>
     <div class="legend">
       <div class="leg-item"><div class="leg-dot" style="background:#d4f1d7"></div>Всі підписані</div>
@@ -204,9 +204,9 @@ const SB_URL = 'https://ejljwgxdgoaejwaffxdv.supabase.co';
 const SB_KEY = 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImVqbGp3Z3hkZ29hZWp3YWZmeGR2Iiwicm9sZSI6ImFub24iLCJpYXQiOjE3ODE1MDMwOTUsImV4cCI6MjA5NzA3OTA5NX0.nWljgKdHLpp-tJjvMtpFCwsAmi4xBa2571yyXJLjhcE';
 
 const TEAMS = [
-  'Беркут','Бухгалтерія','Ефективність','Кулібіни','Локомотив',
+  'Беркут','Бухгалтерія','Диспетчерська','Ефективність','Кулібіни','Локомотив',
   'Майстри ланцюгів','Маркетинг','Портал знань','Ремкоплект',
-  'Синергія','Склад','Техкомпас','Тойота','Фіксики'
+  'Синергія','Склад','Техкомпас','Тестова','Тойота','Фіксики'
 ];
 
 async function sbFetch(path, opts = {}) {
