@@ -2782,17 +2782,17 @@ function isPartnerActive(r, today) {
 
 function renderComments(comments) {
   document.getElementById('commentsList').innerHTML = comments.map((c,i)=>`
-    <div class="comment-card">
+    <div class="comment-card" data-record-id="${c.id||''}">
       <div class="comment-meta">
-        <span class="comment-source">${c.source}</span>
+        <span class="comment-source">${c.author||'—'}</span>
         <span style="display:flex;align-items:center;gap:6px;flex-wrap:wrap">
           <span class="comment-date">${c.date}</span>
           ${statusSelect(i,'comments',c.status)}
         </span>
       </div>
-      <div class="comment-text">${c.text||'—'}</div>
+      <div class="comment-text">${c.description||c.text||'—'}</div>
       <div style="margin-top:6px" id="cell_comments_${i}_text">
-        <button class="write-btn" onclick="activateEdit('comments',${i},'text','${escQ(c.text||'')}','Редагувати текст')">✎ Редагувати</button>
+        <button class="write-btn" onclick="activateEdit('comments',${i},'text','${escQ(c.description||c.text||'')}','Редагувати текст')">✎ Редагувати</button>
       </div>
     </div>`).join('') || '<div style="color:var(--c-muted);font-size:12px;padding:8px">Немає записів</div>';
 }
