@@ -3821,7 +3821,7 @@ function renderWalletTeamList() {
     const isZero = w.totalMoneyPerPerson === 0;
     return `<div class="wallet-team-item ${isActive ? 'active' : ''} ${isZero ? 'zero' : ''}" onclick="selectWalletTeam('${escJsStr(team)}')">
       <span>${escHtml(team)}</span>
-      <span class="wt-cash">${w.totalMoneyPerPerson > 0 ? '₴'+w.totalMoneyPerPerson : '—'}</span>
+      <span class="wt-cash">${w.totalMoneyPerPerson > 0 ? '₴'+Math.round(w.totalMoneyPerPerson) : '—'}</span>
     </div>`;
   }).join('');
 }
@@ -3864,7 +3864,7 @@ async function renderWalletDetails(team) {
         <div class="lbl">Лайти</div>
       </div>
       <div class="wallet-sum-card">
-        <div class="val">₴${w.totalMoneyPerPerson}</div>
+        <div class="val">₴${Math.round(w.totalMoneyPerPerson)}</div>
         <div class="lbl">₴ на особу</div>
       </div>
       <div class="wallet-sum-card">
@@ -3893,16 +3893,16 @@ async function renderWalletDetails(team) {
         const photo = m.photo ? `<img src="${API_URL}?action=photo&url=${encodeURIComponent(m.photo)}" alt="" onerror="this.style.display='none';this.parentNode.textContent='${initials}'">` : initials;
         const memberDeductions = getMemberDeductions(team, mName);
         // Від'ємні amount = додавання, додатні = списання
-        const totalAdded = memberDeductions.filter(d => d.amount < 0).reduce((s,d) => s + Math.abs(d.amount), 0);
-        const totalDeducted = memberDeductions.filter(d => d.amount > 0).reduce((s,d) => s + d.amount, 0);
-        const balance = perPerson + totalAdded - totalDeducted;
+        const totalAdded = Math.round(memberDeductions.filter(d => d.amount < 0).reduce((s,d) => s + Math.abs(d.amount), 0));
+        const totalDeducted = Math.round(memberDeductions.filter(d => d.amount > 0).reduce((s,d) => s + d.amount, 0));
+        const balance = Math.round(perPerson) + totalAdded - totalDeducted;
         return `<div class="wallet-member">
           <div class="wallet-avatar">${photo}</div>
           <div class="m-name">${escHtml(mName)}</div>
           <div class="m-pos">${escHtml(m.position||'')}</div>
           <div class="m-row"><span>Бали:</span><span>${pointsPerPerson}</span></div>
           <div class="m-row"><span>Лайти:</span><span>${likesPerPerson}</span></div>
-          <div class="m-row"><span>Нараховано:</span><span class="m-cash">₴${perPerson}</span></div>
+          <div class="m-row"><span>Нараховано:</span><span class="m-cash">₴${Math.round(perPerson)}</span></div>
           ${totalAdded > 0 ? `<div class="m-row"><span>Додано:</span><span style="color:#27ae60;font-weight:600">+₴${totalAdded}</span></div>` : ''}
           ${totalDeducted > 0 ? `<div class="m-row"><span>Списано:</span><span style="color:#e74c3c;font-weight:600">-₴${totalDeducted}</span></div>` : ''}
           <div class="m-balance"><span>Залишок:</span><span class="bal-val">₴${balance}</span></div>
@@ -3940,8 +3940,8 @@ async function renderWalletDetails(team) {
   // Блок історії операцій (списання + додавання)
   let deductHtml = '';
   if (deductions.length) {
-    const totalDeducted = deductions.filter(d => d.amount > 0).reduce((s,d) => s + d.amount, 0);
-    const totalAdded = deductions.filter(d => d.amount < 0).reduce((s,d) => s + Math.abs(d.amount), 0);
+    const totalDeducted = Math.round(deductions.filter(d => d.amount > 0).reduce((s,d) => s + d.amount, 0));
+    const totalAdded = Math.round(deductions.filter(d => d.amount < 0).reduce((s,d) => s + Math.abs(d.amount), 0));
     deductHtml = `
       <div class="wallet-deductions">
         <div class="wd-title">
@@ -3958,7 +3958,7 @@ async function renderWalletDetails(team) {
           return `<div class="wd-row">
             <span style="font-family:var(--mono);font-size:11px">${dateStr}</span>
             <span>${isAdd ? '➕' : '💳'} ${escHtml(d.member_name)}${d.reason ? ' — ' + escHtml(d.reason) : ''}</span>
-            <span class="wd-amount" style="color:${isAdd ? '#27ae60' : '#e74c3c'}">${isAdd ? '+' : '-'}₴${Math.abs(amt)}</span>
+            <span class="wd-amount" style="color:${isAdd ? '#27ae60' : '#e74c3c'}">${isAdd ? '+' : '-'}₴${Math.round(Math.abs(amt))}</span>
             <span class="wd-del" onclick="onEditDeductClick(${d.id},'${escJsStr(team)}','${escJsStr(d.member_name)}',${d.amount},'${escJsStr(d.reason||'')}','${d.date||''}')" title="Редагувати" style="cursor:pointer">✏️</span>
             <span class="wd-del" onclick="onDeleteDeductClick(${d.id},'${escJsStr(team)}')" title="Видалити">🗑</span>
           </div>`;
