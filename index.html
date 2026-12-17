@@ -3822,6 +3822,27 @@ async function renderWalletDetails(team) {
       </div>`;
     }).join('')}</div>`;
   }
+  // Помісячна історія нарахувань
+  let earningsHtml = '';
+  if (w.history && w.history.length) {
+    earningsHtml = `<div style="margin-top:24px;background:#f0faf4;border-radius:10px;padding:16px;border:1px solid #c8e6c9">
+      <div style="font-weight:600;font-size:13px;margin-bottom:12px">📊 Історія нарахувань</div>
+      ${w.history.map(h => {
+        const medal = h.place===1?'🥇':h.place===2?'🥈':'';
+        const earned = h.earnedMoneyPerPerson;
+        return `<div style="display:flex;gap:8px;align-items:center;padding:6px 0;border-bottom:1px dashed #c8e6c9;font-size:12px">
+          <span style="font-family:var(--mono);font-size:11px;min-width:80px">${escHtml(h.month)}</span>
+          <span style="flex:1">${medal} ${h.place}-е місце (${h.teamScore} балів${h.percent>0?' → '+h.percent+'%':''})</span>
+          <span style="font-weight:600;color:${earned>0?'#27ae60':'var(--c-muted)'}">+₴${earned}</span>
+        </div>`;
+      }).join('')}
+      <div style="display:flex;justify-content:space-between;padding:8px 0 0;font-weight:700;font-size:13px;border-top:2px solid #a5d6a7;margin-top:4px">
+        <span>Всього нараховано:</span>
+        <span style="color:#27ae60">₴${Math.round(perPerson)}</span>
+      </div>
+    </div>`;
+  }
+
   let deductHtml = '';
   if (deductions.length) {
     const totalDed = Math.round(deductions.filter(d=>d.amount>0).reduce((s,d)=>s+d.amount,0));
@@ -3845,7 +3866,7 @@ async function renderWalletDetails(team) {
       }).join('')}
     </div>`;
   }
-  box.innerHTML = summary + membersHtml + deductHtml;
+  box.innerHTML = summary + membersHtml + earningsHtml + deductHtml;
 }
 
 // ════════════════════════════════════════════════
