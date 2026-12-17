@@ -660,6 +660,9 @@ select.field-input{cursor:pointer}
       </div>
       <button class="hdr-btn" onclick="sessionStorage.removeItem('dash_'+getSelectedTeam());loadData(true)">↻</button>
       <button class="hdr-btn" id="lbTabBtn" onclick="toggleLeaderboard()">🏆 Плюшка</button>
+      <button class="hdr-btn" onclick="openProposalsModal()">💡 Пропозиції</button>
+      <button class="hdr-btn" onclick="openWalletModal()">💳 Гаманець</button>
+      <button class="hdr-btn" onclick="openAdminComments()">📋 Зауваження</button>
       <button class="hdr-btn" onclick="location.href='agreements.html'">🤝 Угоди</button>
     </div>
   </div>
@@ -2680,10 +2683,10 @@ function filterProbs(filter, btn) {
 }
 
 function renderEscalations(escalations) {
-  document.getElementById('escalBody').innerHTML = escalations.map((e,i)=>`<tr>
+  document.getElementById('escalBody').innerHTML = escalations.map((e,i)=>`<tr data-record-id="${escHtmlAttr(String(e.id))}">
     <td style="font-family:var(--mono);font-size:10px;color:var(--c-muted);white-space:nowrap">${e.date}</td>
-    <td style="font-size:11px;max-width:160px">${e.desc||'—'}</td>
-    ${editCell(i,'escalations','action', e.action||'', 'Написати дію')}
+    <td style="font-size:11px;max-width:160px">${e.description||e.desc||'—'}</td>
+    ${editCell(i,'escalations','action', e.responsible||e.action||'', 'Написати дію')}
     <td>${statusSelect(i,'escalations',e.status)}</td>
   </tr>`).join('') || emptyRow(4,'Немає записів');
 }
