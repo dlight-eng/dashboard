@@ -3287,6 +3287,604 @@ if (sessionStorage.getItem('openPlushka') === '1') {
   sessionStorage.removeItem('openPlushka');
   setTimeout(() => toggleLeaderboard(), 500);
 }
+// ════════════════════════════════════════════════
+// УТИЛІТИ (відсутні)
+// ════════════════════════════════════════════════
+function escJsStr(str) {
+  return encodeURIComponent(String(str||''));
+}
+
+// ════════════════════════════════════════════════
+// 💡 ПРОПОЗИЦІЇ (модалка)
+// ════════════════════════════════════════════════
+let allProposals = [];
+let currentPropId = null;
+const PROP_STATUS_LABEL = { submitted:'Подано', review:'На розгляді', approved:'Схвалено', rejected:'Відхилено', done:'Виконано' };
+function propBadge(s) {
+  const colors = { submitted:'#3b82f6', review:'#f59e0b', approved:'#22c55e', rejected:'#ef4444', done:'#6b7280' };
+  return `<span style="display:inline-block;padding:2px 8px;border-radius:10px;font-size:10px;font-family:var(--mono);background:${colors[s]||'#999'}20;color:${colors[s]||'#999'};border:1px solid ${colors[s]||'#999'}40">${PROP_STATUS_LABEL[s]||s}</span>`;
+}
+
+async function openProposalsModal() {
+  // Динамічно створюємо модалку якщо її немає
+  let pm = document.getElementById('proposalsModal');
+  if (!pm) {
+    pm = document.createElement('div');
+    pm.id = 'proposalsModal';
+    pm.className = 'modal-backdrop';
+    pm.onclick = function(e){ if(e.target===pm) closeProposalsModal(); };
+    pm.innerHTML = `
+      <div class="modal" style="max-width:900px;width:95%;max-height:90vh;display:flex;flex-direction:column">
+        <div class="modal-header">
+          <div class="modal-title">💡 Пропозиції команд</div>
+          <button class="modal-close" onclick="closeProposalsModal()">✕</button>
+        </div>
+        <div style="padding:12px 18px;border-bottom:1px solid var(--c-border);display:flex;gap:10px;flex-wrap:wrap;align-items:center">
+          <select id="propFilterTeam" onchange="renderProposalsTable()" style="font-size:12px;padding:4px 8px;border:1px solid var(--c-border);border-radius:4px">
+            <option value="">Усі команди</option>
+          </select>
+          <select id="propFilterStatus" onchange="renderProposalsTable()" style="font-size:12px;padding:4px 8px;border:1px solid var(--c-border);border-radius:4px">
+            <option value="">Усі статуси</option>
+            <option value="submitted">Подано</option>
+            <option value="review">На розгляді</option>
+            <option value="approved">Схвалено</option>
+            <option value="rejected">Відхилено</option>
+            <option value="done">Виконано</option>
+          </select>
+          <span id="propTotalCnt" style="font-size:11px;color:var(--c-muted);font-family:var(--mono)"></span>
+        </div>
+        <div style="padding:12px 18px;border-bottom:1px solid var(--c-border)">
+          <details>
+            <summary style="cursor:pointer;font-size:12px;font-weight:600;color:var(--c-text)">➕ Подати пропозицію</summary>
+            <div style="margin-top:10px;display:flex;flex-direction:column;gap:8px">
+              <select id="propFormTeam" onchange="onPropFormTeamChange()" style="font-size:12px;padding:6px 8px;border:1px solid var(--c-border);border-radius:4px"></select>
+              <select id="propFormAuthor" style="font-size:12px;padding:6px 8px;border:1px solid var(--c-border);border-radius:4px"></select>
+              <textarea id="propFormText" placeholder="Текст пропозиції..." style="font-size:12px;padding:8px;border:1px solid var(--c-border);border-radius:4px;min-height:60px;resize:vertical"></textarea>
+              <div style="display:flex;gap:8px;align-items:center">
+                <button class="submit-btn" id="propSubmitBtn" onclick="submitProposal()">Подати</button>
+                <span id="propFormMsg" style="font-size:11px"></span>
+              </div>
+            </div>
+          </details>
+        </div>
+        <div style="flex:1;overflow-y:auto;padding:0">
+          <table style="width:100%;border-collapse:collapse;font-size:12px">
+            <thead>
+              <tr style="background:#f6f7fb;text-align:left;position:sticky;top:0;z-index:1">
+                <th style="padding:8px 10px;font-weight:600;font-size:11px;color:var(--c-muted);white-space:nowrap">Дата</th>
+                <th style="padding:8px 10px;font-weight:600;font-size:11px;color:var(--c-muted)">Команда</th>
+                <th style="padding:8px 10px;font-weight:600;font-size:11px;color:var(--c-muted)">Автор</th>
+                <th style="padding:8px 10px;font-weight:600;font-size:11px;color:var(--c-muted)">Пропозиція</th>
+                <th style="padding:8px 10px;font-weight:600;font-size:11px;color:var(--c-muted)">Статус</th>
+              </tr>
+            </thead>
+            <tbody id="proposalsTableBody"></tbody>
+          </table>
+        </div>
+      </div>`;
+    document.body.appendChild(pm);
+    // Заповнюємо дропдаун команд
+    const teamSel = document.getElementById('propFormTeam');
+    const filterTeamSel = document.getElementById('propFilterTeam');
+    TEAMS_LIST.forEach(t => {
+      teamSel.appendChild(Object.assign(document.createElement('option'), {value:t, textContent:t}));
+      filterTeamSel.appendChild(Object.assign(document.createElement('option'), {value:t, textContent:t}));
+    });
+  }
+  document.getElementById('propFormTeam').value = getSelectedTeam();
+  await populatePropFormAuthors(getSelectedTeam());
+  pm.classList.add('open');
+  document.body.style.overflow = 'hidden';
+  await loadProposals();
+}
+function closeProposalsModal() {
+  const pm = document.getElementById('proposalsModal');
+  if (pm) pm.classList.remove('open');
+  document.body.style.overflow = '';
+}
+async function onPropFormTeamChange() {
+  await populatePropFormAuthors(document.getElementById('propFormTeam').value);
+}
+async function populatePropFormAuthors(team) {
+  const sel = document.getElementById('propFormAuthor');
+  sel.innerHTML = '<option value="">-- завантаження --</option>';
+  try {
+    const rows = await supaGet('team_members', `team=eq.${encodeURIComponent(team)}&select=b24_id,name,position`);
+    sel.innerHTML = '<option value="">-- виберіть --</option>';
+    (rows||[]).forEach(r => {
+      const o = document.createElement('option');
+      o.value = r.b24_id; o.dataset.name = r.name;
+      o.textContent = r.position ? `${r.name} — ${r.position}` : r.name;
+      sel.appendChild(o);
+    });
+  } catch(e) { sel.innerHTML = `<option value="">помилка: ${e.message}</option>`; }
+}
+async function submitProposal() {
+  const msg = document.getElementById('propFormMsg');
+  const btn = document.getElementById('propSubmitBtn');
+  const team = document.getElementById('propFormTeam').value;
+  const authorSel = document.getElementById('propFormAuthor');
+  const authorId = authorSel.value;
+  const authorName = authorId ? (authorSel.options[authorSel.selectedIndex].dataset.name || '') : '';
+  const text = document.getElementById('propFormText').value.trim();
+  if (!team) { msg.textContent='✕ Виберіть команду'; msg.style.color='var(--c-red)'; return; }
+  if (!text || text.length < 5) { msg.textContent='✕ Введіть текст (мін. 5 символів)'; msg.style.color='var(--c-red)'; return; }
+  btn.disabled = true; btn.textContent = 'Збереження...';
+  try {
+    await supaPost('proposals', { from_team: team, author_id: authorId||null, author_name: authorName||null, text, status:'submitted' });
+    msg.textContent = '✓ Пропозицію подано'; msg.style.color = 'var(--c-green)';
+    document.getElementById('propFormText').value = '';
+    await loadProposals();
+    setTimeout(()=>{ msg.textContent=''; }, 2500);
+  } catch(e) { msg.textContent = '✕ ' + e.message; msg.style.color = 'var(--c-red)'; }
+  finally { btn.disabled = false; btn.textContent = 'Подати'; }
+}
+async function loadProposals() {
+  try {
+    const rows = await supaGet('proposals', 'select=*&order=created_at.desc&limit=500');
+    allProposals = rows || [];
+    renderProposalsTable();
+  } catch(e) {
+    const el = document.getElementById('proposalsTableBody');
+    if (el) el.innerHTML = `<tr><td colspan="5" style="text-align:center;color:var(--c-red);padding:14px">Помилка: ${e.message}</td></tr>`;
+  }
+}
+function renderProposalsTable() {
+  const body = document.getElementById('proposalsTableBody');
+  if (!body) return;
+  const filterStatus = (document.getElementById('propFilterStatus')||{}).value||'';
+  const filterTeam = (document.getElementById('propFilterTeam')||{}).value||'';
+  let rows = allProposals;
+  if (filterStatus) rows = rows.filter(r => r.status === filterStatus);
+  if (filterTeam)   rows = rows.filter(r => r.from_team === filterTeam);
+  const cnt = document.getElementById('propTotalCnt'); if(cnt) cnt.textContent = `(${rows.length})`;
+  if (!rows.length) { body.innerHTML = '<tr><td colspan="5" style="text-align:center;color:var(--c-muted);padding:20px">Немає записів</td></tr>'; return; }
+  body.innerHTML = rows.map(r => {
+    const d = new Date(r.created_at);
+    const dStr = isNaN(d) ? '' : `${String(d.getDate()).padStart(2,'0')}.${String(d.getMonth()+1).padStart(2,'0')}.${d.getFullYear()}`;
+    const commentLine = r.admin_comment ? `<div style="font-size:11px;background:#fff4c2;padding:4px 8px;border-radius:4px;margin-top:4px;border-left:3px solid #d4a017;white-space:pre-wrap"><b>💬</b> ${escHtml(r.admin_comment)}</div>` : '';
+    return `<tr style="border-bottom:1px solid var(--c-border);cursor:pointer" onclick="openProposalDetail(${r.id})">
+      <td style="padding:8px 10px;font-family:var(--mono);font-size:11px">${dStr}</td>
+      <td style="padding:8px 10px">${escHtml(r.from_team)}</td>
+      <td style="padding:8px 10px">${escHtml(r.author_name||'—')}</td>
+      <td style="padding:8px 10px;max-width:300px">${escHtml(r.text)}${commentLine}</td>
+      <td style="padding:8px 10px">${propBadge(r.status)}</td>
+    </tr>`;
+  }).join('');
+}
+function openProposalDetail(id) {
+  const p = allProposals.find(r => r.id === id);
+  if (!p) return;
+  currentPropId = id;
+  let dm = document.getElementById('proposalDetailModal');
+  if (!dm) {
+    dm = document.createElement('div');
+    dm.id = 'proposalDetailModal';
+    dm.className = 'modal-backdrop';
+    dm.onclick = function(e){ if(e.target===dm) closeProposalDetail(); };
+    dm.innerHTML = `
+      <div class="modal" style="max-width:500px;width:90%">
+        <div class="modal-header"><div class="modal-title">Деталі пропозиції</div><button class="modal-close" onclick="closeProposalDetail()">✕</button></div>
+        <div style="padding:18px;display:flex;flex-direction:column;gap:10px">
+          <div style="font-size:11px;color:var(--c-muted)"><b>Дата:</b> <span id="pdDate"></span> · <b>Команда:</b> <span id="pdTeam"></span> · <b>Автор:</b> <span id="pdAuthor"></span></div>
+          <div id="pdText" style="font-size:13px;white-space:pre-wrap;background:#f8f9fc;padding:10px;border-radius:6px;border:1px solid var(--c-border)"></div>
+          <label style="font-size:11px;font-weight:600">Статус</label>
+          <select id="pdStatus" style="font-size:12px;padding:6px 8px;border:1px solid var(--c-border);border-radius:4px">
+            <option value="submitted">Подано</option><option value="review">На розгляді</option><option value="approved">Схвалено</option><option value="rejected">Відхилено</option><option value="done">Виконано</option>
+          </select>
+          <label style="font-size:11px;font-weight:600">Відповідальний</label>
+          <input id="pdAssignee" class="field-input" placeholder="Імʼя відповідального">
+          <label style="font-size:11px;font-weight:600">Дедлайн</label>
+          <input type="date" id="pdDeadline" class="field-input">
+          <label style="font-size:11px;font-weight:600">Коментар керівництва</label>
+          <textarea id="pdComment" class="field-input" style="min-height:50px;resize:vertical" placeholder="Коментар..."></textarea>
+          <div style="display:flex;gap:8px;justify-content:space-between;align-items:center">
+            <button style="font-size:11px;color:var(--c-red);background:none;border:none;cursor:pointer" onclick="deleteProposal()">🗑 Видалити</button>
+            <div style="display:flex;gap:8px;align-items:center">
+              <span id="pdMsg" style="font-size:11px"></span>
+              <button class="submit-btn" id="pdSaveBtn" onclick="saveProposalStatus()">Зберегти</button>
+            </div>
+          </div>
+        </div>
+      </div>`;
+    document.body.appendChild(dm);
+  }
+  const d = new Date(p.created_at);
+  const dStr = isNaN(d)?'—':`${String(d.getDate()).padStart(2,'0')}.${String(d.getMonth()+1).padStart(2,'0')}.${d.getFullYear()}`;
+  document.getElementById('pdDate').textContent = dStr;
+  document.getElementById('pdTeam').textContent = p.from_team;
+  document.getElementById('pdAuthor').textContent = p.author_name||'—';
+  document.getElementById('pdText').textContent = p.text;
+  document.getElementById('pdStatus').value = p.status||'submitted';
+  document.getElementById('pdAssignee').value = p.assignee_name||'';
+  document.getElementById('pdDeadline').value = p.deadline||'';
+  document.getElementById('pdComment').value = p.admin_comment||'';
+  document.getElementById('pdMsg').textContent = '';
+  dm.classList.add('open');
+}
+function closeProposalDetail() { const d=document.getElementById('proposalDetailModal'); if(d) d.classList.remove('open'); currentPropId=null; }
+async function saveProposalStatus() {
+  if (!currentPropId) return;
+  const msg = document.getElementById('pdMsg');
+  const btn = document.getElementById('pdSaveBtn');
+  btn.disabled = true; btn.textContent = 'Збереження...';
+  try {
+    await supaPatch('proposals', `id=eq.${currentPropId}`, {
+      status: document.getElementById('pdStatus').value,
+      assignee_name: document.getElementById('pdAssignee').value.trim()||null,
+      deadline: document.getElementById('pdDeadline').value||null,
+      admin_comment: document.getElementById('pdComment').value.trim()||null,
+      updated_at: new Date().toISOString()
+    });
+    msg.textContent='✓ Збережено'; msg.style.color='var(--c-green)';
+    await loadProposals();
+    setTimeout(()=>closeProposalDetail(), 900);
+  } catch(e) { msg.textContent='✕ '+e.message; msg.style.color='var(--c-red)'; }
+  finally { btn.disabled=false; btn.textContent='Зберегти'; }
+}
+async function deleteProposal() {
+  if (!currentPropId || !confirm('Видалити цю пропозицію?')) return;
+  try {
+    await supa('proposals', `id=eq.${currentPropId}`, 'DELETE');
+    await loadProposals();
+    closeProposalDetail();
+  } catch(e) { alert('Помилка: '+e.message); }
+}
+
+// ════════════════════════════════════════════════
+// 💳 ГАМАНЕЦЬ (модалка)
+// ════════════════════════════════════════════════
+const WALLET_PASSWORD = 'dlight2026';
+let walletUnlocked = false;
+let walletSelectedTeam = null;
+let walletMembersCache = {};
+let walletDeductionsCache = {};
+let walletModalMode = 'deduct';
+let walletEditId = null;
+
+async function loadDeductions(team) {
+  if (walletDeductionsCache[team]) return walletDeductionsCache[team];
+  try {
+    const rows = await supaGet('wallet_deductions', `team=eq.${encodeURIComponent(team)}&select=id,member_name,amount,reason,date&order=date.desc`);
+    walletDeductionsCache[team] = rows || [];
+  } catch(e) { walletDeductionsCache[team] = []; }
+  return walletDeductionsCache[team];
+}
+function getMemberDeductions(team, memberName) {
+  return (walletDeductionsCache[team]||[]).filter(d => d.member_name === memberName);
+}
+function getMemberTotalDeducted(team, memberName) {
+  return getMemberDeductions(team, memberName).reduce((sum, d) => sum + (parseFloat(d.amount)||0), 0);
+}
+function walletPromptPassword() {
+  return new Promise(resolve => {
+    if (walletUnlocked) { resolve(true); return; }
+    const overlay = document.createElement('div');
+    overlay.className = 'modal-backdrop open';
+    overlay.style.zIndex = '10001';
+    overlay.innerHTML = `
+      <div class="modal" style="max-width:360px;width:90%">
+        <div class="modal-header"><div class="modal-title">🔒 Введіть пароль</div><button class="modal-close" id="_wpClose">✕</button></div>
+        <div style="padding:18px">
+          <input type="password" id="_wpInput" class="field-input" placeholder="Пароль..." style="width:100%;margin-bottom:12px">
+          <div id="_wpErr" style="color:var(--c-red);font-size:11px;margin-bottom:8px"></div>
+          <div style="display:flex;gap:8px;justify-content:flex-end">
+            <button class="hdr-btn" id="_wpCancel">Скасувати</button>
+            <button class="submit-btn" id="_wpOk">Підтвердити</button>
+          </div>
+        </div>
+      </div>`;
+    document.body.appendChild(overlay);
+    setTimeout(()=>document.getElementById('_wpInput')?.focus(),100);
+    function attempt(){
+      if(document.getElementById('_wpInput').value===WALLET_PASSWORD){ walletUnlocked=true; overlay.remove(); resolve(true); }
+      else { document.getElementById('_wpErr').textContent='Невірний пароль'; }
+    }
+    document.getElementById('_wpOk').onclick = attempt;
+    document.getElementById('_wpCancel').onclick = ()=>{ overlay.remove(); resolve(false); };
+    document.getElementById('_wpClose').onclick = ()=>{ overlay.remove(); resolve(false); };
+    document.getElementById('_wpInput').onkeydown = e=>{ if(e.key==='Enter') attempt(); if(e.key==='Escape'){overlay.remove();resolve(false);} };
+  });
+}
+function calcTeamWallet(teamName) {
+  const raw = lbData || [];
+  if (!raw.length) return { totalPoints:0, totalLikes:0, totalMoneyPerPerson:0, wins:0, history:[], members:0 };
+  // lbData вже відсортовані по score, 1 місяць
+  const sorted = [...raw].sort((a,b) => b.totalScore - a.totalScore);
+  const idx = sorted.findIndex(t => t.name === teamName);
+  if (idx === -1) return { totalPoints:0, totalLikes:0, totalMoneyPerPerson:0, wins:0, history:[], members:0 };
+  const row = sorted[idx];
+  let percent = 0;
+  if (idx === 0) percent = 100;
+  else if (idx === 1) percent = 50;
+  const earnedPoints = Math.round(row.totalScore * percent / 100 * 10) / 10;
+  const totalLikes = Math.round(earnedPoints / 10 * 10) / 10;
+  const totalMoneyPerPerson = Math.round(totalLikes * 200);
+  return { totalPoints: earnedPoints, totalLikes, totalMoneyPerPerson, wins: percent > 0 ? 1 : 0, history: [], members: row.members || 0 };
+}
+function openDeductionModal(team, memberName, mode, editData) {
+  walletModalMode = mode || 'deduct';
+  walletEditId = editData ? editData.id : null;
+  const isAdd = walletModalMode === 'add';
+  const isEdit = !!editData;
+  let overlay = document.getElementById('deductModalOverlay');
+  if (!overlay) {
+    overlay = document.createElement('div');
+    overlay.id = 'deductModalOverlay';
+    overlay.className = 'modal-backdrop';
+    overlay.innerHTML = `
+      <div class="modal" style="max-width:400px;width:90%">
+        <div class="modal-header"><div class="modal-title" id="deductTitle"></div><button class="modal-close" onclick="closeDeductionModal()">✕</button></div>
+        <div style="padding:18px;display:flex;flex-direction:column;gap:10px">
+          <label style="font-size:11px;font-weight:600">Сума (₴)</label>
+          <input type="number" id="deductAmount" min="1" class="field-input" placeholder="500">
+          <label style="font-size:11px;font-weight:600">Причина</label>
+          <textarea id="deductReason" class="field-input" style="min-height:50px;resize:vertical"></textarea>
+          <label style="font-size:11px;font-weight:600">Дата</label>
+          <input type="date" id="deductDate" class="field-input">
+          <div style="display:flex;gap:8px;justify-content:flex-end">
+            <button class="hdr-btn" onclick="closeDeductionModal()">Скасувати</button>
+            <button class="submit-btn" id="deductSaveBtn"></button>
+          </div>
+        </div>
+      </div>`;
+    document.body.appendChild(overlay);
+  }
+  const titleEl = document.getElementById('deductTitle');
+  const saveBtn = document.getElementById('deductSaveBtn');
+  if (isEdit) { titleEl.textContent='✏️ Редагування — '+memberName; saveBtn.textContent='Зберегти'; document.getElementById('deductAmount').value=Math.abs(editData.amount); document.getElementById('deductReason').value=editData.reason||''; document.getElementById('deductDate').value=editData.date||new Date().toISOString().slice(0,10); }
+  else if (isAdd) { titleEl.textContent='➕ Додати кошти — '+memberName; saveBtn.textContent='Додати'; document.getElementById('deductAmount').value=''; document.getElementById('deductReason').value=''; document.getElementById('deductDate').value=new Date().toISOString().slice(0,10); }
+  else { titleEl.textContent='💳 Списання — '+memberName; saveBtn.textContent='Списати'; document.getElementById('deductAmount').value=''; document.getElementById('deductReason').value=''; document.getElementById('deductDate').value=new Date().toISOString().slice(0,10); }
+  saveBtn.onclick = () => saveDeduction(team, memberName);
+  overlay.classList.add('open');
+  setTimeout(()=>document.getElementById('deductAmount').focus(),100);
+}
+function closeDeductionModal() { const o=document.getElementById('deductModalOverlay'); if(o) o.classList.remove('open'); }
+async function saveDeduction(team, memberName) {
+  const rawAmount = parseFloat(document.getElementById('deductAmount').value);
+  const reason = document.getElementById('deductReason').value.trim();
+  const date = document.getElementById('deductDate').value;
+  if (!rawAmount || rawAmount<=0) { alert('Введіть суму'); return; }
+  if (!date) { alert('Оберіть дату'); return; }
+  const amount = walletModalMode==='add' ? -rawAmount : rawAmount;
+  try {
+    if (walletEditId) { await supaPatch('wallet_deductions', `id=eq.${walletEditId}`, { amount, reason:reason||null, date, member_name:memberName }); showToast('Запис оновлено','success'); }
+    else { await supaPost('wallet_deductions', { team, member_name:memberName, amount, reason:reason||null, date }); showToast(walletModalMode==='add'?'Кошти додано':'Списання збережено','success'); }
+    walletEditId=null; delete walletDeductionsCache[team]; closeDeductionModal(); renderWalletDetails(team);
+  } catch(e) { alert('Помилка: '+e.message); }
+}
+async function deleteDeduction(id, team) {
+  if (!confirm('Видалити цей запис?')) return;
+  try { await supa('wallet_deductions', `id=eq.${id}`, 'DELETE'); delete walletDeductionsCache[team]; renderWalletDetails(team); } catch(e) { alert('Помилка: '+e.message); }
+}
+async function onDeductClick(team, memberName) { team=decodeURIComponent(team); memberName=decodeURIComponent(memberName); if(!(await walletPromptPassword())) return; openDeductionModal(team,memberName,'deduct'); }
+async function onAddClick(team, memberName) { team=decodeURIComponent(team); memberName=decodeURIComponent(memberName); if(!(await walletPromptPassword())) return; openDeductionModal(team,memberName,'add'); }
+async function onDeleteDeductClick(id, team) { team=decodeURIComponent(team); if(!(await walletPromptPassword())) return; await deleteDeduction(id,team); }
+async function onEditDeductClick(id, team, memberName, amount, reason, date) {
+  team=decodeURIComponent(team); memberName=decodeURIComponent(memberName); reason=decodeURIComponent(reason);
+  if(!(await walletPromptPassword())) return;
+  const amt=parseFloat(amount); openDeductionModal(team,memberName,amt<0?'add':'deduct',{id,amount:amt,reason,date});
+}
+
+async function openWalletModal() {
+  let wm = document.getElementById('walletModal');
+  if (!wm) {
+    wm = document.createElement('div');
+    wm.id = 'walletModal';
+    wm.className = 'modal-backdrop';
+    wm.onclick = function(e){ if(e.target===wm) closeWalletModal(); };
+    wm.innerHTML = `
+      <div class="modal" style="max-width:1100px;width:95%;max-height:90vh;display:flex;flex-direction:column">
+        <div class="modal-header">
+          <div class="modal-title">💳 Гаманець команд</div>
+          <button class="modal-close" onclick="closeWalletModal()">✕</button>
+        </div>
+        <div style="flex:1;min-height:0;display:grid;grid-template-columns:220px 1fr;overflow:hidden">
+          <div style="overflow-y:auto;border-right:1px solid var(--c-border);background:#f8f9fc" id="walletTeamList"></div>
+          <div style="overflow-y:auto;padding:18px" id="walletDetails"><div style="text-align:center;color:var(--c-muted);padding:60px 20px">Оберіть команду</div></div>
+        </div>
+      </div>`;
+    document.body.appendChild(wm);
+  }
+  wm.classList.add('open');
+  document.body.style.overflow = 'hidden';
+  if (!lbData) { document.getElementById('walletDetails').innerHTML='<div style="text-align:center;color:var(--c-muted);padding:60px 20px">Завантаження даних плюшки...</div>'; try { await loadLeaderboard(); } catch(e){} }
+  walletSelectedTeam = walletSelectedTeam || getSelectedTeam();
+  renderWalletTeamList();
+  renderWalletDetails(walletSelectedTeam);
+}
+function closeWalletModal() { const w=document.getElementById('walletModal'); if(w) w.classList.remove('open'); document.body.style.overflow=''; }
+function renderWalletTeamList() {
+  const container = document.getElementById('walletTeamList');
+  container.innerHTML = TEAMS_LIST.map(team => {
+    const w = calcTeamWallet(team);
+    const isActive = team === walletSelectedTeam;
+    return `<div class="wallet-team-item ${isActive?'active':''} ${w.totalMoneyPerPerson===0?'zero':''}" onclick="selectWalletTeam('${escJsStr(team)}')">
+      <span>${escHtml(team)}</span>
+      <span class="wt-cash">${w.totalMoneyPerPerson>0?'₴'+w.totalMoneyPerPerson:'—'}</span>
+    </div>`;
+  }).join('');
+}
+function selectWalletTeam(team) { team=decodeURIComponent(team); walletSelectedTeam=team; renderWalletTeamList(); renderWalletDetails(team); }
+async function renderWalletDetails(team) {
+  const box = document.getElementById('walletDetails');
+  box.innerHTML = '<div style="text-align:center;color:var(--c-muted);padding:40px 20px">Завантаження...</div>';
+  const w = calcTeamWallet(team);
+  let members = walletMembersCache[team];
+  if (!members) { try { members = await supaGet('team_members', `team=eq.${encodeURIComponent(team)}&select=b24_id,name,position,photo`)||[]; walletMembersCache[team]=members; } catch(e){members=[];} }
+  const deductions = await loadDeductions(team);
+  const perPerson = w.totalMoneyPerPerson;
+  let summary = `<h3 style="margin:0 0 16px;font-size:16px">${escHtml(team)}</h3>
+    <div class="wallet-summary">
+      <div class="wallet-sum-card"><div class="val">${w.totalPoints}</div><div class="lbl">Бали</div></div>
+      <div class="wallet-sum-card"><div class="val">${w.totalLikes}</div><div class="lbl">Лайти</div></div>
+      <div class="wallet-sum-card"><div class="val">₴${perPerson}</div><div class="lbl">₴ на особу</div></div>
+      <div class="wallet-sum-card"><div class="val">${w.wins}</div><div class="lbl">Перемог</div></div>
+    </div>`;
+  let membersHtml = '';
+  if (!members.length) { membersHtml='<div style="color:var(--c-muted);font-size:12px;padding:12px;text-align:center">Немає учасників.</div>'; }
+  else {
+    membersHtml = `<div class="wallet-member-list">${members.map(m => {
+      const mName = m.name||'—';
+      const initials = mName.split(' ').map(w=>w[0]||'').join('').slice(0,2).toUpperCase();
+      const photo = m.photo ? `<img src="${API_URL}?action=photo&url=${encodeURIComponent(m.photo)}" alt="" onerror="this.style.display='none';this.parentNode.textContent='${initials}'">` : initials;
+      const md = getMemberDeductions(team, mName);
+      const totalAdded = md.filter(d=>d.amount<0).reduce((s,d)=>s+Math.abs(d.amount),0);
+      const totalDeducted = md.filter(d=>d.amount>0).reduce((s,d)=>s+d.amount,0);
+      const balance = perPerson + totalAdded - totalDeducted;
+      return `<div class="wallet-member">
+        <div class="wallet-avatar">${photo}</div>
+        <div class="m-name">${escHtml(mName)}</div>
+        <div class="m-pos">${escHtml(m.position||'')}</div>
+        <div class="m-row"><span>Нараховано:</span><span class="m-cash">₴${perPerson}</span></div>
+        ${totalAdded>0?`<div class="m-row"><span>Додано:</span><span style="color:#27ae60;font-weight:600">+₴${totalAdded}</span></div>`:''}
+        ${totalDeducted>0?`<div class="m-row"><span>Списано:</span><span style="color:#e74c3c;font-weight:600">-₴${totalDeducted}</span></div>`:''}
+        <div class="m-balance"><span>Залишок:</span><span class="bal-val">₴${balance}</span></div>
+        <div style="display:flex;gap:6px">
+          <button class="deduct-btn" onclick="onDeductClick('${escJsStr(team)}','${escJsStr(mName)}')">💳 Списати</button>
+          <button class="deduct-btn" style="background:#e8f5e9;color:#27ae60;border-color:#a5d6a7" onclick="onAddClick('${escJsStr(team)}','${escJsStr(mName)}')">➕ Додати</button>
+        </div>
+      </div>`;
+    }).join('')}</div>`;
+  }
+  let deductHtml = '';
+  if (deductions.length) {
+    const totalDed = deductions.filter(d=>d.amount>0).reduce((s,d)=>s+d.amount,0);
+    const totalAdd = deductions.filter(d=>d.amount<0).reduce((s,d)=>s+Math.abs(d.amount),0);
+    deductHtml = `<div class="wallet-deductions" style="margin-top:24px;background:#f8f9fc;border-radius:10px;padding:16px;border:1px solid var(--c-border)">
+      <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:12px;font-weight:600;font-size:13px">
+        <span>💰 Історія операцій</span>
+        <span style="font-size:12px">${totalAdd>0?'<span style="color:#27ae60">+₴'+totalAdd+'</span> ':''} ${totalDed>0?'<span style="color:#e74c3c">-₴'+totalDed+'</span>':''}</span>
+      </div>
+      ${deductions.map(d => {
+        const dateStr = d.date?d.date.split('-').reverse().join('.'):'';
+        const amt = parseFloat(d.amount)||0;
+        const isAdd = amt<0;
+        return `<div style="display:flex;gap:8px;align-items:center;padding:6px 0;border-bottom:1px dashed var(--c-border);font-size:12px">
+          <span style="font-family:var(--mono);font-size:11px;min-width:70px">${dateStr}</span>
+          <span style="flex:1">${isAdd?'➕':'💳'} ${escHtml(d.member_name)}${d.reason?' — '+escHtml(d.reason):''}</span>
+          <span style="font-weight:600;color:${isAdd?'#27ae60':'#e74c3c'}">${isAdd?'+':'-'}₴${Math.abs(amt)}</span>
+          <span style="cursor:pointer" onclick="onEditDeductClick(${d.id},'${escJsStr(team)}','${escJsStr(d.member_name)}',${d.amount},'${escJsStr(d.reason||'')}','${d.date||''}')" title="Редагувати">✏️</span>
+          <span style="cursor:pointer" onclick="onDeleteDeductClick(${d.id},'${escJsStr(team)}')" title="Видалити">🗑</span>
+        </div>`;
+      }).join('')}
+    </div>`;
+  }
+  box.innerHTML = summary + membersHtml + deductHtml;
+}
+
+// ════════════════════════════════════════════════
+// 📋 АДМІН-ПАНЕЛЬ ЗАУВАЖЕНЬ
+// ════════════════════════════════════════════════
+let adminCommentsData = [];
+const ADMIN_COMMENTS_PASSWORD = 'dlight2026';
+let adminCommentsUnlocked = false;
+
+async function openAdminComments() {
+  if (!adminCommentsUnlocked) {
+    const ok = await new Promise(resolve => {
+      const overlay = document.createElement('div');
+      overlay.className = 'modal-backdrop open';
+      overlay.style.zIndex = '10001';
+      overlay.innerHTML = `
+        <div class="modal" style="max-width:360px;width:90%">
+          <div class="modal-header"><div class="modal-title">🔒 Пароль адміністратора</div><button class="modal-close" id="_acClose">✕</button></div>
+          <div style="padding:18px">
+            <input type="password" id="_acPwd" class="field-input" placeholder="Введіть пароль" style="width:100%;margin-bottom:12px" onkeydown="if(event.key==='Enter')document.getElementById('_acOk').click()">
+            <div style="display:flex;gap:8px;justify-content:flex-end"><button class="hdr-btn" id="_acCancel">Скасувати</button><button class="submit-btn" id="_acOk">Увійти</button></div>
+            <div id="_acErr" style="color:var(--c-red);font-size:11px;margin-top:8px"></div>
+          </div>
+        </div>`;
+      document.body.appendChild(overlay);
+      setTimeout(()=>document.getElementById('_acPwd')?.focus(),100);
+      document.getElementById('_acClose').onclick = ()=>{ overlay.remove(); resolve(false); };
+      document.getElementById('_acCancel').onclick = ()=>{ overlay.remove(); resolve(false); };
+      document.getElementById('_acOk').onclick = ()=>{
+        if(document.getElementById('_acPwd').value===ADMIN_COMMENTS_PASSWORD){ overlay.remove(); adminCommentsUnlocked=true; resolve(true); }
+        else { document.getElementById('_acErr').textContent='Невірний пароль'; }
+      };
+    });
+    if (!ok) return;
+  }
+  let acm = document.getElementById('adminCommentsModal');
+  if (!acm) {
+    acm = document.createElement('div');
+    acm.id = 'adminCommentsModal';
+    acm.className = 'modal-backdrop';
+    acm.onclick = function(e){ if(e.target===acm) closeAdminComments(); };
+    acm.innerHTML = `
+      <div class="modal" style="max-width:950px;width:95%;max-height:90vh;display:flex;flex-direction:column">
+        <div class="modal-header"><div class="modal-title">📋 Зауваження (всі команди)</div><button class="modal-close" onclick="closeAdminComments()">✕</button></div>
+        <div style="padding:12px 18px;border-bottom:1px solid var(--c-border);display:flex;gap:10px;align-items:center;flex-wrap:wrap">
+          <select id="acFilterTeam" onchange="renderAdminComments()" style="font-size:12px;padding:4px 8px;border:1px solid var(--c-border);border-radius:4px"><option value="">Усі команди</option></select>
+          <select id="acFilterStatus" onchange="renderAdminComments()" style="font-size:12px;padding:4px 8px;border:1px solid var(--c-border);border-radius:4px"><option value="">Усі статуси</option><option value="done">Вирішено</option><option value="wip">В роботі</option><option value="over">Прострочено</option><option value="wait">Очікує</option></select>
+          <span id="acCount" style="font-size:11px;color:var(--c-muted);font-family:var(--mono)"></span>
+        </div>
+        <div style="flex:1;overflow-y:auto;padding:12px 18px" id="acBody"></div>
+      </div>`;
+    document.body.appendChild(acm);
+    TEAMS_LIST.forEach(t => { const o=document.createElement('option'); o.value=t; o.textContent=t; document.getElementById('acFilterTeam').appendChild(o); });
+  }
+  acm.classList.add('open');
+  document.body.style.overflow = 'hidden';
+  await loadAdminComments();
+}
+function closeAdminComments() { const m=document.getElementById('adminCommentsModal'); if(m) m.classList.remove('open'); document.body.style.overflow=''; }
+async function loadAdminComments() {
+  document.getElementById('acBody').innerHTML = '<div style="text-align:center;color:var(--c-muted);padding:60px 20px;font-size:12px">Завантаження зауважень...</div>';
+  adminCommentsData = [];
+  try {
+    const results = await Promise.all(TEAMS_LIST.map(async team => {
+      const rows = await supaGet('comments', `team=eq.${encodeURIComponent(team)}&select=*&order=created_at.desc`);
+      return (rows||[]).map(r => ({...r, _team:team, text:r.description||r.text||''}));
+    }));
+    adminCommentsData = results.flat().sort((a,b)=>(b.date||'').localeCompare(a.date||''));
+  } catch(e) { document.getElementById('acBody').innerHTML=`<div style="color:var(--c-red);padding:20px">Помилка: ${escHtml(e.message)}</div>`; return; }
+  renderAdminComments();
+}
+async function adminChangeStatus(id, team, selectEl) {
+  team = decodeURIComponent(team);
+  selectEl.disabled = true;
+  try { await supaPatch('comments', `id=eq.${id}`, {status:selectEl.value}); const item=adminCommentsData.find(c=>c.id===id); if(item) item.status=selectEl.value; showToast('Статус оновлено','success'); sessionStorage.removeItem('dash_'+team); }
+  catch(e) { showToast('Помилка: '+e.message,'error'); }
+  selectEl.disabled = false;
+  renderAdminComments();
+}
+function renderAdminComments() {
+  const statusFilter = (document.getElementById('acFilterStatus')||{}).value||'';
+  const teamFilter = (document.getElementById('acFilterTeam')||{}).value||'';
+  let filtered = adminCommentsData;
+  if (statusFilter) filtered = filtered.filter(c=>c.status===statusFilter);
+  if (teamFilter) filtered = filtered.filter(c=>c._team===teamFilter);
+  document.getElementById('acCount').textContent = `${filtered.length} з ${adminCommentsData.length} записів`;
+  const SC = { done:'#22c55e', wip:'#3b82f6', over:'#ef4444', wait:'#f59e0b' };
+  if (!filtered.length) { document.getElementById('acBody').innerHTML='<div style="text-align:center;color:var(--c-muted);padding:40px 20px;font-size:12px">Немає зауважень</div>'; return; }
+  document.getElementById('acBody').innerHTML = `
+    <table style="width:100%;border-collapse:collapse;font-size:12px"><thead><tr style="background:#f6f7fb;text-align:left">
+      <th style="padding:8px 10px;font-weight:600;font-size:11px;color:var(--c-muted)">Команда</th>
+      <th style="padding:8px 10px;font-weight:600;font-size:11px;color:var(--c-muted)">Від кого</th>
+      <th style="padding:8px 10px;font-weight:600;font-size:11px;color:var(--c-muted)">Зміст</th>
+      <th style="padding:8px 10px;font-weight:600;font-size:11px;color:var(--c-muted)">Дата</th>
+      <th style="padding:8px 10px;font-weight:600;font-size:11px;color:var(--c-muted)">Статус</th>
+    </tr></thead><tbody>
+    ${filtered.map(c => {
+      const sc = SC[c.status]||'#999';
+      return `<tr style="border-bottom:1px solid var(--c-border)">
+        <td style="padding:8px 10px;font-family:var(--mono);font-size:11px;white-space:nowrap;vertical-align:top">${escHtml(c._team)}</td>
+        <td style="padding:8px 10px;font-size:11px;white-space:nowrap;vertical-align:top">${escHtml(c.author||'—')}</td>
+        <td style="padding:8px 10px;max-width:350px;vertical-align:top"><div style="white-space:pre-wrap;word-break:break-word">${escHtml(c.text)}</div></td>
+        <td style="padding:8px 10px;font-family:var(--mono);font-size:10px;color:var(--c-muted);white-space:nowrap;vertical-align:top">${c.date||'—'}</td>
+        <td style="padding:8px 10px;vertical-align:top">
+          <select style="font-size:11px;padding:3px 6px;border:1px solid var(--c-border);border-radius:4px;background:white;border-left:3px solid ${sc};min-width:90px"
+                  onchange="adminChangeStatus(${c.id},'${escJsStr(c._team)}',this)">
+            ${['done','wip','over','wait'].map(s=>`<option value="${s}"${s===c.status?' selected':''}>${STATUS_LABELS[s]}</option>`).join('')}
+          </select>
+        </td>
+      </tr>`;
+    }).join('')}
+    </tbody></table>`;
+}
+
 // ── Scroll-to-top button ──
 (function(){
   var btn = document.getElementById('scrollTopBtn');
