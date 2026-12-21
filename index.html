@@ -659,11 +659,26 @@ select.field-input{cursor:pointer}
         <span class="update-time" id="updateTime">—</span>
       </div>
       <button class="hdr-btn" onclick="sessionStorage.removeItem('dash_'+getSelectedTeam());loadData(true)">↻</button>
+      <button class="hdr-btn" onclick="toggleNotifications()" title="Сповіщення" id="notifBtn" style="position:relative">🔔<span id="notifBadge" class="notif-badge" style="display:none">0</span></button>
       <button class="hdr-btn" id="lbTabBtn" onclick="toggleLeaderboard()">🏆 Плюшка</button>
       <button class="hdr-btn" onclick="openProposalsModal()">💡 Пропозиції</button>
       <button class="hdr-btn" onclick="openWalletModal()">💳 Гаманець</button>
       <button class="hdr-btn" onclick="openAdminComments()">📋 Зауваження</button>
       <button class="hdr-btn" onclick="location.href='agreements.html'">🤝 Угоди</button>
+    </div>
+  </div>
+
+  <!-- 🔔 ПАНЕЛЬ СПОВІЩЕНЬ -->
+  <div id="notifPanel" class="notif-panel" style="display:none">
+    <div class="notif-header">
+      <span style="font-weight:700;font-size:14px">🔔 Сповіщення</span>
+      <div style="display:flex;gap:8px">
+        <button class="notif-mark-all" onclick="markAllNotifRead()" title="Позначити все як прочитане">✓ Прочитати все</button>
+        <button class="modal-close" onclick="closeNotifications()" style="font-size:14px">✕</button>
+      </div>
+    </div>
+    <div id="notifList" class="notif-list">
+      <div class="notif-empty">Немає сповіщень</div>
     </div>
   </div>
 
@@ -1083,6 +1098,12 @@ function onTeamChange() {
   chartConfigs = JSON.parse(JSON.stringify(getDefaultCharts(getSelectedTeam())));
   buildChartsGrid(getSelectedTeam());
   loadData(false); // нова команда — спробуємо кеш
+  // 🔔 Скидаємо сповіщення попередньої команди і вантажимо нові
+  notifRequestId++;
+  notifData = [];
+  updateNotifBadge();
+  if (notifVisible) renderNotifList();
+  loadNotifications();
 }
 
 
@@ -1519,6 +1540,9 @@ document.addEventListener('click', e => {
 async function loadSavedTeam() {
   // Тільки sessionStorage — без мережевих запитів
   try {
+    // ?team=... (посилання з Telegram-сповіщень) має пріоритет
+    const urlTeam = new URLSearchParams(location.search).get('team');
+    if (urlTeam && TEAMS_LIST.includes(urlTeam)) sessionStorage.setItem('selected_team', urlTeam);
     const local = sessionStorage.getItem('selected_team');
     if (local) {
       const sel = document.getElementById('teamSelect');
@@ -1627,7 +1651,7 @@ async function loadData(forceReload = false) {
       corrective:  (correctiveRows||[]).map(r => ({ date:r.date, description:r.description, responsible:r.responsible, deadline:r.deadline, status:r.status, id:r.id })),
       escalations: (escalationRows||[]).map(r => ({ date:r.date, description:r.description, responsible:r.responsible, status:r.status, id:r.id })),
       partners:    [],
-      comments:    (commentRows||[]).map(r => ({ date:r.date, description:r.description, author:r.author, status:r.status, id:r.id })),
+      comments:    (commentRows||[]).map(r => ({ date:r.date, description:r.description, author:r.author, from_team:r.from_team, status:r.status, id:r.id })),
       charts,
       agreements:  { active: activeCnt, inactive: inactiveCnt, problem: problemAg, configured: true },
       chartsConfig: chartsConfigRows?.[0]?.config || null,
@@ -2656,6 +2680,17 @@ async function saveInlineEdit(section, rowIndex, field, cellId, label) {
 
     sessionStorage.removeItem('dash_' + getSelectedTeam());
     showToast('Збережено', 'success');
+
+    // 🔔 Відповідь на зауваження → команді-автору зауваження
+    if (section === 'comments' && newVal) {
+      const fromTeam = resolveNotifTeam(row.from_team) || resolveNotifTeam(row.author);
+      if (fromTeam && fromTeam !== getSelectedTeam()) {
+        await createNotification(fromTeam, 'comment_reply',
+          'Відповідь на ваше зауваження',
+          `${getSelectedTeam()}: ${newVal.slice(0, 200)}`,
+          'comment', row.id);
+      }
+    }
     rerenderSection(section);
   } catch(e) {
     showToast('Помилка: ' + e.message, 'error');
@@ -2810,7 +2845,7 @@ function renderComments(comments) {
 }
 
 function renderCorrective(corrective) {
-  document.getElementById('corrBody').innerHTML = corrective.map((r,i)=>`<tr>
+  document.getElementById('corrBody').innerHTML = corrective.map((r,i)=>`<tr data-record-id="${escHtmlAttr(String(r.id||''))}">
     <td style="font-family:var(--mono);font-size:11px;color:var(--c-muted)">${r.n}</td>
     <td style="font-size:11px;max-width:120px">${r.desc||'—'}</td>
     ${editCell(i,'corrective','action', r.action||'', 'Написати дію')}
@@ -2916,12 +2951,14 @@ async function submitForm() {
       problems:    { table: 'problems',    row: d => ({ team, date: d.date, description: d.desc, action: d.action, responsible: d.responsible, status: d.status || 'wip' }) },
       corrective:  { table: 'corrective',  row: d => ({ team, date: d.date, description: d.desc, responsible: d.responsible, deadline: d.deadline, status: d.status || 'wip' }) },
       escalations: { table: 'escalations', row: d => ({ team, date: d.date, description: d.desc, action: d.action, responsible: d.responsible, status: d.status || 'wip' }) },
-      comments:    { table: 'comments',    row: d => ({ team, date: d.date, description: d.text || d.desc, author: d.author, status: d.status || 'open' }) },
+      comments:    { table: 'comments',    row: d => ({ team, date: d.date, description: d.text || d.desc, author: d.author, from_team: d.source || null, status: d.status || 'open' }) },
     };
     const mapping2 = tableMap2[section];
     if (!mapping2) throw new Error('Невідома секція: ' + section);
-    await supaPost(mapping2.table, mapping2.row(data));
+    const insertedRows2 = await supaPost(mapping2.table, mapping2.row(data));
     sessionStorage.removeItem('dash_' + team);
+    // 🔔 Сповіщення про зміни на дашборді
+    await notifyDashboardRecord(team, section, data, Array.isArray(insertedRows2) ? insertedRows2[0] : null);
 
     msg.textContent = '✓ Збережено!';
     msg.className = 'form-msg success';
@@ -3154,14 +3191,16 @@ async function submitQuickAdd() {
       problems:    { table: 'problems',    row: d => ({ team, date: d.date, description: d.desc, action: d.action, responsible: d.responsible, status: d.status || 'wip' }) },
       corrective:  { table: 'corrective',  row: d => ({ team, date: d.date, description: d.desc, responsible: d.responsible, deadline: d.deadline, status: d.status || 'wip' }) },
       escalations: { table: 'escalations', row: d => ({ team, date: d.date, description: d.desc, responsible: d.responsible, status: d.status || 'wip' }) },
-      comments:    { table: 'comments',    row: d => ({ team, date: d.date, description: d.text || d.desc, author: d.author, status: d.status || 'open' }) },
+      comments:    { table: 'comments',    row: d => ({ team, date: d.date, description: d.text || d.desc, author: d.author, from_team: d.source || null, status: d.status || 'open' }) },
     };
 
     const mapping = tableMap[section];
     if (!mapping) throw new Error('Невідома секція: ' + section);
 
-    await supaPost(mapping.table, mapping.row(data));
+    const insertedRows = await supaPost(mapping.table, mapping.row(data));
     sessionStorage.removeItem('dash_' + team);
+    // 🔔 Сповіщення про зміни на дашборді
+    await notifyDashboardRecord(team, section, data, Array.isArray(insertedRows) ? insertedRows[0] : null);
 
     msg.textContent = '✓ Збережено!';
     msg.className = 'form-msg success';
@@ -3259,6 +3298,8 @@ loadSavedTeam().then(() => reverseChartMigration()).then(() => loadData()).then(
   // Після завантаження поточної команди — фоново завантажуємо всі інші
   prefetchAllTeams();
 });
+// 🔔 Сповіщення: перше завантаження + опитування кожні 60 с
+loadSavedTeam().then(() => { loadNotifications(); startNotifPolling(); });
 
 // Попереднє завантаження даних для всіх команд у фоні
 async function prefetchAllTeams() {
@@ -3423,8 +3464,14 @@ async function submitProposal() {
   if (!text || text.length < 5) { msg.textContent='✕ Введіть текст (мін. 5 символів)'; msg.style.color='var(--c-red)'; return; }
   btn.disabled = true; btn.textContent = 'Збереження...';
   try {
-    await supaPost('proposals', { from_team: team, author_id: authorId||null, author_name: authorName||null, text, status:'submitted' });
+    const insertedProp = await supaPost('proposals', { from_team: team, author_id: authorId||null, author_name: authorName||null, text, status:'submitted' });
     msg.textContent = '✓ Пропозицію подано'; msg.style.color = 'var(--c-green)';
+    // 🔔 Нова пропозиція → всім командам, крім своєї
+    await createNotificationBulk(
+      TEAMS_LIST.filter(t => t !== team), 'proposal',
+      `Нова пропозиція від ${team}`,
+      `${authorName || 'Учасник'}: ${text.slice(0, 200)}`,
+      'proposal', Array.isArray(insertedProp) ? insertedProp[0]?.id : null);
     document.getElementById('propFormText').value = '';
     await loadProposals();
     setTimeout(()=>{ msg.textContent=''; }, 2500);
@@ -3521,14 +3568,31 @@ async function saveProposalStatus() {
   const btn = document.getElementById('pdSaveBtn');
   btn.disabled = true; btn.textContent = 'Збереження...';
   try {
-    await supaPatch('proposals', `id=eq.${currentPropId}`, {
-      status: document.getElementById('pdStatus').value,
+    const propId = currentPropId;
+    const propBefore = allProposals.find(r => String(r.id) === String(propId));
+    const newStatus = document.getElementById('pdStatus').value;
+    const adminComment = document.getElementById('pdComment').value.trim()||null;
+    await supaPatch('proposals', `id=eq.${propId}`, {
+      status: newStatus,
       assignee_name: document.getElementById('pdAssignee').value.trim()||null,
       deadline: document.getElementById('pdDeadline').value||null,
-      admin_comment: document.getElementById('pdComment').value.trim()||null,
+      admin_comment: adminComment,
       updated_at: new Date().toISOString()
     });
     msg.textContent='✓ Збережено'; msg.style.color='var(--c-green)';
+    // 🔔 Зміна статусу / коментар керівництва → команді, що подала
+    if (propBefore && propBefore.from_team) {
+      if (newStatus !== propBefore.status) {
+        await createNotification(propBefore.from_team, 'proposal_status',
+          `Статус пропозиції змінено: ${PROP_STATUS_LABEL[newStatus] || newStatus}`,
+          `"${(propBefore.text||'').slice(0, 150)}"`, 'proposal', propId);
+      }
+      if (adminComment && adminComment !== (propBefore.admin_comment||null)) {
+        await createNotification(propBefore.from_team, 'proposal_comment',
+          'Коментар керівництва до вашої пропозиції',
+          adminComment.slice(0, 200), 'proposal', propId);
+      }
+    }
     await loadProposals();
     setTimeout(()=>closeProposalDetail(), 900);
   } catch(e) { msg.textContent='✕ '+e.message; msg.style.color='var(--c-red)'; }
@@ -3979,6 +4043,213 @@ function renderAdminComments() {
       </tr>`;
     }).join('')}
     </tbody></table>`;
+}
+
+// ════════════════════════════════════════════════
+// 🔔 СПОВІЩЕННЯ (зміни на дашборді + партнерські угоди)
+// ════════════════════════════════════════════════
+let notifData = [];
+let notifVisible = false;
+let notifPollTimer = null;
+let notifRequestId = 0;
+
+const NOTIF_ICONS = {
+  comment:          '💬',
+  comment_reply:    '💬',
+  proposal:         '💡',
+  proposal_status:  '🔄',
+  proposal_comment: '💬',
+  escalation:       '🚨',
+  problem_created:  '⚠️',
+  cd_created:       '🔵',
+  agreement_change: '🤝',
+  agreement_expire: '⏰',
+  default:          '🔔',
+};
+
+// Точна назва команди або назва, що міститься в тексті ("Склад — Іваненко")
+function resolveNotifTeam(value) {
+  const v = String(value || '').trim();
+  if (!v) return null;
+  if (TEAMS_LIST.includes(v)) return v;
+  const low = v.toLowerCase();
+  return TEAMS_LIST.find(t => low.includes(t.toLowerCase())) || null;
+}
+
+async function createNotification(forTeam, type, title, message, linkType, linkId) {
+  const team = TEAMS_LIST.includes(String(forTeam || '').trim()) ? String(forTeam).trim() : null;
+  if (!team) { console.warn('Notification skipped: unknown team', forTeam); return false; }
+  const payload = {
+    for_team: team,
+    type: String(type || 'default'),
+    title: String(title || '').slice(0, 200),
+    message: String(message || '').slice(0, 500),
+    link_type: linkType ? String(linkType) : null,
+    link_id: linkId != null ? linkId : null,
+    is_read: false,
+  };
+  try {
+    await supaPost('notifications', payload);
+    if (team === getSelectedTeam()) loadNotifications();
+    return true;
+  } catch(e) {
+    console.warn('Notification create failed:', e.message, payload);
+    return false;
+  }
+}
+
+async function createNotificationBulk(teams, type, title, message, linkType, linkId) {
+  const unique = [...new Set((teams || []).filter(t => TEAMS_LIST.includes(t)))];
+  return Promise.all(unique.map(t => createNotification(t, type, title, message, linkType, linkId)));
+}
+
+// Новий запис на дашборді команди → сповіщення цій команді
+async function notifyDashboardRecord(team, section, data, inserted) {
+  const id = inserted?.id ?? null;
+  const text = String(data?.text || data?.desc || '').slice(0, 200);
+  try {
+    if (section === 'comments') {
+      const src = String(data?.source || '').trim();
+      if (src && resolveNotifTeam(src) === team) return; // команда сама собі
+      await createNotification(team, 'comment',
+        src ? `Нове зауваження від ${src}` : 'Нове зауваження',
+        `${data?.author ? data.author + ': ' : ''}${text}`, 'comment', id);
+    } else if (section === 'escalations') {
+      await createNotification(team, 'escalation', 'Нова ескалація', text, 'escalation', id);
+    } else if (section === 'corrective') {
+      await createNotification(team, 'cd_created', 'Нову коригувальну дію додано', text, 'corrective', id);
+    } else if (section === 'problems') {
+      await createNotification(team, 'problem_created', 'Нову проблему додано', text, 'problem', id);
+    }
+  } catch(e) { console.warn('notifyDashboardRecord:', e.message); }
+}
+
+async function loadNotifications() {
+  const team = getSelectedTeam();
+  const requestId = ++notifRequestId;
+  try {
+    const rows = await supaGet('notifications',
+      `for_team=eq.${encodeURIComponent(team)}&order=created_at.desc&limit=50`);
+    if (requestId !== notifRequestId || getSelectedTeam() !== team) return;
+    notifData = Array.isArray(rows) ? rows : [];
+    updateNotifBadge();
+    if (notifVisible) renderNotifList();
+  } catch(e) {
+    console.warn('Notifications load failed:', e.message);
+  }
+}
+
+function updateNotifBadge() {
+  const badge = document.getElementById('notifBadge');
+  if (!badge) return;
+  const unread = notifData.filter(n => !n.is_read).length;
+  badge.textContent = unread > 99 ? '99+' : String(unread);
+  badge.style.display = unread > 0 ? 'flex' : 'none';
+}
+
+async function toggleNotifications() {
+  notifVisible = !notifVisible;
+  const panel = document.getElementById('notifPanel');
+  if (!panel) return;
+  panel.style.display = notifVisible ? 'flex' : 'none';
+  if (notifVisible) { renderNotifList(); await loadNotifications(); }
+}
+
+function closeNotifications() {
+  notifVisible = false;
+  const panel = document.getElementById('notifPanel');
+  if (panel) panel.style.display = 'none';
+}
+
+document.addEventListener('click', e => {
+  if (!notifVisible) return;
+  const panel = document.getElementById('notifPanel');
+  const btn = document.getElementById('notifBtn');
+  if (panel && !panel.contains(e.target) && btn && !btn.contains(e.target)) closeNotifications();
+});
+document.addEventListener('keydown', e => { if (e.key === 'Escape') closeNotifications(); });
+
+function notifTimeAgo(dateStr) {
+  if (!dateStr) return '';
+  const d = new Date(dateStr);
+  if (isNaN(d.getTime())) return '';
+  const diff = Math.max(0, Math.floor((Date.now() - d) / 1000));
+  if (diff < 60) return 'щойно';
+  if (diff < 3600) return `${Math.floor(diff/60)} хв тому`;
+  if (diff < 86400) return `${Math.floor(diff/3600)} год тому`;
+  if (diff < 604800) return `${Math.floor(diff/86400)} дн тому`;
+  return `${String(d.getDate()).padStart(2,'0')}.${String(d.getMonth()+1).padStart(2,'0')}.${d.getFullYear()}`;
+}
+
+function renderNotifList() {
+  const container = document.getElementById('notifList');
+  if (!container) return;
+  if (!notifData.length) { container.innerHTML = '<div class="notif-empty">Немає сповіщень</div>'; return; }
+  container.innerHTML = notifData.map(n => {
+    const icon = NOTIF_ICONS[n.type] || NOTIF_ICONS.default;
+    const cls = n.is_read ? 'notif-item read' : 'notif-item unread';
+    return `<div class="${cls}" onclick="onNotifClick('${escHtmlAttr(String(n.id))}')">
+      <div class="notif-icon">${icon}</div>
+      <div class="notif-body">
+        <div class="notif-title">${escHtml(n.title || '')}</div>
+        ${n.message ? `<div class="notif-msg">${escHtml(n.message)}</div>` : ''}
+        <div class="notif-time">${notifTimeAgo(n.created_at)}</div>
+      </div>
+    </div>`;
+  }).join('');
+}
+
+async function onNotifClick(id) {
+  const n = notifData.find(x => String(x.id) === String(id));
+  if (!n) return;
+  if (!n.is_read) {
+    try {
+      await supaPatch('notifications', `id=eq.${encodeURIComponent(String(id))}`, { is_read: true });
+      n.is_read = true; updateNotifBadge(); renderNotifList();
+    } catch(e) { console.warn('Notification read failed:', e.message); }
+  }
+  try {
+    const t = n.link_type, lid = n.link_id;
+    if (t === 'agreement') {
+      // Заголовок: "Змінено партнерську угоду: A ↔ B"
+      const m = String(n.title || '').match(/:\s*(.+?)\s*↔\s*(.+)$/);
+      const url = m ? `agreements.html?teamA=${encodeURIComponent(m[1])}&teamB=${encodeURIComponent(m[2])}` : 'agreements.html';
+      location.href = url;
+      return;
+    }
+    if (t === 'proposal' && lid != null && typeof openProposalDetail === 'function') {
+      if (!allProposals.length && typeof loadProposals === 'function') await loadProposals();
+      closeNotifications();
+      openProposalDetail(Number(lid));
+      return;
+    }
+    const containerId = { comment: 'commentsList', corrective: 'corrBody', escalation: 'escalBody' }[t];
+    if (containerId && lid != null) {
+      const box = document.getElementById(containerId);
+      const target = box && [...box.querySelectorAll('[data-record-id]')].find(el => el.dataset.recordId === String(lid));
+      if (target) {
+        closeNotifications();
+        target.scrollIntoView({ behavior: 'smooth', block: 'center' });
+        target.classList.add('search-highlighted');
+        setTimeout(() => target.classList.remove('search-highlighted'), 2000);
+      }
+    }
+  } catch(e) { console.warn('Notification navigation failed:', e.message); }
+}
+
+async function markAllNotifRead() {
+  const team = getSelectedTeam();
+  try {
+    await supaPatch('notifications', `for_team=eq.${encodeURIComponent(team)}&is_read=eq.false`, { is_read: true });
+    if (getSelectedTeam() !== team) return;
+    notifData.forEach(n => { n.is_read = true; });
+    updateNotifBadge(); renderNotifList();
+  } catch(e) { showToast('Помилка: ' + e.message, 'error'); }
+}
+
+function startNotifPolling() {
+  clearInterval(notifPollTimer);
+  notifPollTimer = setInterval(() => { if (!document.hidden) loadNotifications(); }, 60000);
 }
 
 // ── Scroll-to-top button ──
