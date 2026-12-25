@@ -743,12 +743,14 @@ async function loadData(forceReload = false) {
     const cfg = {};
     (configRows||[]).forEach(r => cfg[r.key] = r.value);
 
-    // Групуємо дані графіків по індексу (KPI + 5 загальних)
-    const totalCharts = getKpiCount(team) + 5;
+    // Групуємо дані графіків: KPI (chart_idx=100+) + загальні (chart_idx=0-4)
+    const kpiCount = getKpiCount(team);
+    const totalCharts = kpiCount + 5;
     const charts = [];
     for (let i = 0; i < totalCharts; i++) {
+      const dataIdx = gridPosToDataIdx(i, team);
       charts.push(
-        (chartDataRows||[]).filter(r => r.chart_idx === i)
+        (chartDataRows||[]).filter(r => r.chart_idx === dataIdx)
           .map(r => ({ label: fmtLabel(r.label), value: r.value, plan: r.plan }))
       );
     }
@@ -829,14 +831,27 @@ function renderAll(data) {
   fullData = data;
   cachedFullData = data;
   // Завантажуємо конфіг графіків ПЕРЕД рендером KPI
-  if (data.chartsConfig && Array.isArray(data.chartsConfig) && data.chartsConfig.length > 0) {
-    chartConfigs = data.chartsConfig;
+  const team = getSelectedTeam();
+  const kpiDefs = TEAM_KPI_CHARTS[team] || [];
+  const kpiCountR = kpiDefs.length;
+  const savedCfg = data.chartsConfig;
+
+  if (savedCfg && Array.isArray(savedCfg) && savedCfg.length > 0) {
+    if (savedCfg.length <= 5) {
+      chartConfigs = [...kpiDefs.map(d=>({...d})), ...savedCfg];
+    } else if (savedCfg.length === kpiCountR + 5) {
+      chartConfigs = savedCfg;
+      for (let i = 0; i < kpiCountR; i++) {
+        chartConfigs[i] = {...(chartConfigs[i]||{}), ...kpiDefs[i]};
+      }
+    } else {
+      chartConfigs = [...kpiDefs.map(d=>({...d})), ...GENERIC_DEFAULTS.map(d=>({...d}))];
+    }
   } else {
-    // Якщо конфіг не прийшов — ресетимо до дефолту
-    chartConfigs = JSON.parse(JSON.stringify(getDefaultCharts(getSelectedTeam())));
+    chartConfigs = JSON.parse(JSON.stringify(getDefaultCharts(team)));
   }
   // Перебудовуємо сітку та вкладки
-  buildChartsGrid(getSelectedTeam());
+  buildChartsGrid(team);
   renderMeta(data.meta);
   applyMonthFilter(data);
 }
@@ -1384,6 +1399,18 @@ function getKpiCount(team) {
   return (TEAM_KPI_CHARTS[team] || []).length;
 }
 
+// Маппінг: позиція в сітці → chart_data.chart_idx в Supabase
+function gridPosToDataIdx(pos, team) {
+  const kc = getKpiCount(team || getSelectedTeam());
+  if (pos < kc) return 100 + pos;
+  return pos - kc;
+}
+function dataIdxToGridPos(dataIdx, team) {
+  const kc = getKpiCount(team || getSelectedTeam());
+  if (dataIdx >= 100) return dataIdx - 100;
+  return kc + dataIdx;
+}
+
 // Повертає дефолтні графіки: KPI + загальні
 function getDefaultCharts(team) {
   const kpi = TEAM_KPI_CHARTS[team] || [];
@@ -1472,24 +1499,33 @@ function getChartStorageKey() {
 }
 
 async function loadChartConfigs() {
-  // Конфіг вже прийшов в data.chartsConfig при завантаженні
-  // Ця функція використовується тільки при зміні команди
   try {
-    const rows3 = await supaGet('charts_config', `team=eq.${encodeURIComponent(getSelectedTeam())}&select=config`);
-    const data = { config: rows3?.[0]?.config || null };
-    if (data.config && Array.isArray(data.config) && data.config.length > 0) {
-      chartConfigs = data.config;
+    const team = getSelectedTeam();
+    const rows3 = await supaGet('charts_config', `team=eq.${encodeURIComponent(team)}&select=config`);
+    const savedCfg = rows3?.[0]?.config || null;
+    const kpiDefs = TEAM_KPI_CHARTS[team] || [];
+    const kpiCount = kpiDefs.length;
+
+    if (savedCfg && Array.isArray(savedCfg) && savedCfg.length > 0) {
+      if (savedCfg.length <= 5) {
+        chartConfigs = [...kpiDefs.map(d=>({...d})), ...savedCfg];
+      } else if (savedCfg.length === kpiCount + 5) {
+        chartConfigs = savedCfg;
+        for (let i = 0; i < kpiCount; i++) {
+          chartConfigs[i] = {...(chartConfigs[i]||{}), ...kpiDefs[i]};
+        }
+      } else {
+        chartConfigs = [...kpiDefs.map(d=>({...d})), ...GENERIC_DEFAULTS.map(d=>({...d}))];
+      }
     } else {
-      chartConfigs = JSON.parse(JSON.stringify(getDefaultCharts(getSelectedTeam())));
+      chartConfigs = JSON.parse(JSON.stringify(getDefaultCharts(team)));
     }
-    // Примусово ставимо KPI-назви з TEAM_KPI_CHARTS
-    applyKpiTitles(getSelectedTeam());
   } catch(e) {
     chartConfigs = JSON.parse(JSON.stringify(getDefaultCharts(getSelectedTeam())));
   }
 }
 
-// Примусово ставить назви KPI-графіків з TEAM_KPI_CHARTS (не залежить від збережених конфігів)
+// applyKpiTitles тепер інтегровано в renderAll/loadChartConfigs
 function applyKpiTitles(team) {
   const kpiDefs = TEAM_KPI_CHARTS[team] || [];
   for (let i = 0; i < kpiDefs.length; i++) {
@@ -1512,6 +1548,8 @@ async function saveChartConfigsToStorage() {
 // ── Зворотна міграція: повертаємо дані з kpiCount..kpiCount+4 назад на 0..4 ──
 // v4: скасовує попередні міграції v2/v3, щоб старі дані залишались на індексах 0-4
 async function reverseChartMigration() {
+  // v5: Міграція більше не потрібна — gridPosToDataIdx вирішує маппінг
+  return;
   const KEY = 'chart_migration_reversed_v4';
   if (localStorage.getItem(KEY)) return;
 
@@ -2030,12 +2068,13 @@ async function saveChartEdit() {
   try {
     const team = getSelectedTeam();
 
-    const chartFilter = `team=eq.${encodeURIComponent(team)}&chart_idx=eq.${chartEditIdx}`;
+    const dataIdx = gridPosToDataIdx(chartEditIdx, team);
+    const chartFilter = `team=eq.${encodeURIComponent(team)}&chart_idx=eq.${dataIdx}`;
     // Зберігаємо старі дані, щоб при помилці запису можна було відновити їх.
     const oldRows = await supaGet('chart_data', `${chartFilter}&select=*`);
     const rows2 = chartEditData
       .filter(r => r.label || (r.value !== null && r.value !== ''))
-      .map(r => ({ team, chart_idx: chartEditIdx, label: r.label, value: r.value, plan: r.plan || null }));
+      .map(r => ({ team, chart_idx: dataIdx, label: r.label, value: r.value, plan: r.plan || null }));
 
     try {
       await supaDelete('chart_data', chartFilter);
@@ -2170,7 +2209,8 @@ window.submitQuickAdd = async function() {
 
   try {
     const team = getSelectedTeam();
-    await supaPost('chart_data', { team, chart_idx: idx, label, value: +value, plan: null });
+    const dataIdx = gridPosToDataIdx(idx, team);
+    await supaPost('chart_data', { team, chart_idx: dataIdx, label, value: +value, plan: null });
     sessionStorage.removeItem('dash_' + team);
     msg.textContent = '✓ Збережено!';
     msg.className = 'form-msg success';
@@ -4733,7 +4773,7 @@ async function prefetchAllTeams() {
       const enc2 = encodeURIComponent(team);
       const [cfg2, charts2, probs2, corr2, esc2, com2, agCfg2, ag2] = await Promise.all([supaGet('team_config',`team=eq.${enc2}&select=key,value`),supaGet('chart_data',`team=eq.${enc2}&select=chart_idx,label,value,plan&order=created_at.asc`),supaGet('problems',`team=eq.${enc2}&select=*`),supaGet('corrective',`team=eq.${enc2}&select=*`),supaGet('escalations',`team=eq.${enc2}&select=*`),supaGet('comments',`team=eq.${enc2}&select=*`),supaGet('charts_config',`team=eq.${enc2}&select=config`),supaGet('agreements',`or=(team_a.eq.${enc2},team_b.eq.${enc2})&select=*`)]);
       const cfgMap2 = {}; (cfg2||[]).forEach(r=>cfgMap2[r.key]=r.value);
-      const prefData = {team,meta:{teamName:cfgMap2.teamName||team,companyMission:cfgMap2.companyMission||'',companyValues:cfgMap2.companyValues||'',teamMission:cfgMap2.teamMission||'',teamGoal:cfgMap2.teamGoal||'',teamValues:cfgMap2.teamValues||''},monthly:[],daily:[],weekly:[],problems:(probs2||[]),corrective:(corr2||[]),escalations:(esc2||[]),partners:[],comments:(com2||[]),charts:Array.from({length:getKpiCount(team)+5},(_,i)=>(charts2||[]).filter(r=>r.chart_idx===i).map(r=>({label:fmtLabel(r.label),value:r.value,plan:r.plan}))),agreements:{active:0,inactive:0,problem:[],configured:true},chartsConfig:agCfg2?.[0]?.config||null,updatedAt:new Date().toISOString()};
+      const prefData = {team,meta:{teamName:cfgMap2.teamName||team,companyMission:cfgMap2.companyMission||'',companyValues:cfgMap2.companyValues||'',teamMission:cfgMap2.teamMission||'',teamGoal:cfgMap2.teamGoal||'',teamValues:cfgMap2.teamValues||''},monthly:[],daily:[],weekly:[],problems:(probs2||[]),corrective:(corr2||[]),escalations:(esc2||[]),partners:[],comments:(com2||[]),charts:Array.from({length:getKpiCount(team)+5},(_,i)=>(charts2||[]).filter(r=>r.chart_idx===gridPosToDataIdx(i,team)).map(r=>({label:fmtLabel(r.label),value:r.value,plan:r.plan}))),agreements:{active:0,inactive:0,problem:[],configured:true},chartsConfig:agCfg2?.[0]?.config||null,updatedAt:new Date().toISOString()};
       sessionStorage.setItem(CACHE_KEY, JSON.stringify({ data: prefData, ts: Date.now() }));
     } catch(e) {
       // Тихо ігноруємо помилки prefetch
