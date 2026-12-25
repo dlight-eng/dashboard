@@ -664,6 +664,7 @@ select.field-input{cursor:pointer}
       <button class="hdr-btn" onclick="openWalletModal()">💳 Гаманець</button>
       <button class="hdr-btn" onclick="openAdminComments()">📋 Зауваження</button>
       <button class="hdr-btn" onclick="location.href='agreements.html'">🤝 Угоди</button>
+      <button class="hdr-btn" onclick="window.open('https://t.me/dlight5_bot','_blank')">🤖 Бот</button>
     </div>
   </div>
 
@@ -3341,9 +3342,9 @@ function escJsStr(str) {
 // ════════════════════════════════════════════════
 let allProposals = [];
 let currentPropId = null;
-const PROP_STATUS_LABEL = { submitted:'Подано', review:'На розгляді', approved:'Схвалено', rejected:'Відхилено', done:'Виконано' };
+const PROP_STATUS_LABEL = { submitted:'Подано', review:'На розгляді', in_review:'На розгляді', approved:'Схвалено', implemented:'Впроваджено', rejected:'Відхилено', done:'Виконано', in_progress:'В роботі', wip:'В роботі' };
 function propBadge(s) {
-  const colors = { submitted:'#3b82f6', review:'#f59e0b', approved:'#22c55e', rejected:'#ef4444', done:'#6b7280' };
+  const colors = { submitted:'#3b82f6', review:'#f59e0b', in_review:'#f59e0b', approved:'#22c55e', implemented:'#10b981', rejected:'#ef4444', done:'#6b7280', in_progress:'#8b5cf6', wip:'#8b5cf6' };
   return `<span style="display:inline-block;padding:2px 8px;border-radius:10px;font-size:10px;font-family:var(--mono);background:${colors[s]||'#999'}20;color:${colors[s]||'#999'};border:1px solid ${colors[s]||'#999'}40">${PROP_STATUS_LABEL[s]||s}</span>`;
 }
 
@@ -3368,8 +3369,10 @@ async function openProposalsModal() {
           <select id="propFilterStatus" onchange="renderProposalsTable()" style="font-size:12px;padding:4px 8px;border:1px solid var(--c-border);border-radius:4px">
             <option value="">Усі статуси</option>
             <option value="submitted">Подано</option>
-            <option value="review">На розгляді</option>
+            <option value="in_review">На розгляді</option>
+            <option value="in_progress">В роботі</option>
             <option value="approved">Схвалено</option>
+            <option value="implemented">Впроваджено</option>
             <option value="rejected">Відхилено</option>
             <option value="done">Виконано</option>
           </select>
@@ -3512,7 +3515,7 @@ function openProposalDetail(id) {
           <div id="pdText" style="font-size:13px;white-space:pre-wrap;background:#f8f9fc;padding:10px;border-radius:6px;border:1px solid var(--c-border)"></div>
           <label style="font-size:11px;font-weight:600">Статус</label>
           <select id="pdStatus" style="font-size:12px;padding:6px 8px;border:1px solid var(--c-border);border-radius:4px">
-            <option value="submitted">Подано</option><option value="review">На розгляді</option><option value="approved">Схвалено</option><option value="rejected">Відхилено</option><option value="done">Виконано</option>
+            <option value="submitted">Подано</option><option value="in_review">На розгляді</option><option value="in_progress">В роботі</option><option value="approved">Схвалено</option><option value="implemented">Впроваджено</option><option value="rejected">Відхилено</option><option value="done">Виконано</option>
           </select>
           <label style="font-size:11px;font-weight:600">Відповідальний</label>
           <input id="pdAssignee" class="field-input" placeholder="Імʼя відповідального">
@@ -3550,18 +3553,27 @@ async function saveProposalStatus() {
   const msg = document.getElementById('pdMsg');
   const btn = document.getElementById('pdSaveBtn');
   btn.disabled = true; btn.textContent = 'Збереження...';
+  const fullBody = {
+    status: document.getElementById('pdStatus').value,
+    assignee_name: document.getElementById('pdAssignee').value.trim()||null,
+    deadline: document.getElementById('pdDeadline').value||null,
+    admin_comment: document.getElementById('pdComment').value.trim()||null,
+    updated_at: new Date().toISOString()
+  };
   try {
-    await supaPatch('proposals', `id=eq.${currentPropId}`, {
-      status: document.getElementById('pdStatus').value,
-      assignee_name: document.getElementById('pdAssignee').value.trim()||null,
-      deadline: document.getElementById('pdDeadline').value||null,
-      admin_comment: document.getElementById('pdComment').value.trim()||null,
-      updated_at: new Date().toISOString()
-    });
+    await supaPatch('proposals', `id=eq.${currentPropId}`, fullBody);
     msg.textContent='✓ Збережено'; msg.style.color='var(--c-green)';
     await loadProposals();
     setTimeout(()=>closeProposalDetail(), 900);
-  } catch(e) { msg.textContent='✕ '+e.message; msg.style.color='var(--c-red)'; }
+  } catch(e) {
+    // If full update fails (missing columns), try status-only
+    try {
+      await supaPatch('proposals', `id=eq.${currentPropId}`, { status: fullBody.status });
+      msg.textContent='✓ Статус збережено'; msg.style.color='var(--c-green)';
+      await loadProposals();
+      setTimeout(()=>closeProposalDetail(), 900);
+    } catch(e2) { msg.textContent='✕ '+e2.message; msg.style.color='var(--c-red)'; }
+  }
   finally { btn.disabled=false; btn.textContent='Зберегти'; }
 }
 async function deleteProposal() {
